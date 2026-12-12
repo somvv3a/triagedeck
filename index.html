@@ -537,6 +537,65 @@ tbody td { padding: 9px 12px; vertical-align: middle; }
   main { padding: 12px; }
 }
 
+/* ------------------------------------------------------------ phone layout */
+/* The queue is a table on desktop; on a phone the same rows become cards so
+   every field is readable without horizontal scrolling. */
+@media (max-width: 760px) {
+  body { padding-bottom: 34px; }
+  .topbar { padding: 8px 12px; gap: 8px; }
+  .brand { min-width: 0; }
+  .brand-sub { display: none; }
+  .shift, #source-chip { display: none; }
+  .topbar-right { margin-left: auto; gap: 6px; }
+  .btn { padding: 7px 10px; font-size: 12.5px; }
+  .tabs { order: 3; width: 100%; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }
+  .tab { flex: none; padding: 6px 10px; }
+  main { padding: 10px 10px 0; }
+  .kpi-row { gap: 8px; margin-bottom: 10px; }
+  .kpi { padding: 10px 12px; }
+  .kpi-value { font-size: 22px; }
+  .toolbar { padding: 10px; gap: 8px; }
+  .toolbar.second { gap: 6px; }
+  .search { min-width: 0; width: 100%; }
+  .select { flex: 1 1 44%; }
+  .keys { display: none; }
+  .table-wrap { overflow: visible; }
+  table, tbody, tr, td { display: block; width: auto; }
+  thead { display: none; }
+  tbody tr { border: 1px solid var(--line); border-radius: 10px; margin: 0 10px 10px; padding: 10px 12px; background: #0d141d; }
+  tbody tr.selected { box-shadow: inset 3px 0 0 var(--accent); }
+  tbody td { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; border: 0; font-size: 12.5px; }
+  tbody td::before { content: attr(data-label); color: var(--dim-2); font-size: 10px; letter-spacing: 0.5px; text-transform: uppercase; flex: none; }
+  td.col-rule { display: block; padding: 2px 0 8px; }
+  td.col-rule::before { display: none; }
+  td.col-rule .rule { font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+  td.col-rule .logsrc { font-size: 11px; }
+  .col-risk { width: auto; }
+  .risk-cell { justify-content: flex-end; gap: 10px; }
+  .col-time { justify-content: flex-end; }
+  .col-time em { display: inline; margin-left: 6px; }
+  .col-tech em { display: inline; margin-left: 6px; }
+  .foot { padding: 10px 12px 48px; font-size: 10.5px; }
+  .grid-2 { gap: 10px; }
+  .panel { padding: 12px; }
+  .brief { font-size: 11px; max-height: none; }
+  .field-row { flex-wrap: wrap; }
+  .map-grid { grid-template-columns: 1fr; }
+  .drawer-head h2 { font-size: 16px; }
+}
+
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; }
+  .tabs { flex: 1 0 100%; order: 3; width: 100%; overflow-x: auto; }
+  .search { flex: 1 0 100%; }
+  body { padding-bottom: 64px; }
+}
+
+@media (max-width: 760px) {
+  .col-time em, .col-tech em { white-space: nowrap; }
+  tbody td { flex-wrap: nowrap; }
+}
+
 </style>
 </head>
 <body>
@@ -1118,6 +1177,17 @@ const TECHNIQUES = {
       'Isolate the host, remove persistence, and check whether the same binary exists elsewhere.'
     ]
   },
+  'T1567': {
+    name: 'Exfiltration Over Web Service', tactics: ['exfiltration'], weight: 19,
+    summary: 'Data moved out through a legitimate cloud service such as file storage or a web app.',
+    detection: 'A large upload to an unsanctioned cloud destination, or a personal account used from a corporate host.',
+    steps: [
+      'Identify what was uploaded, how much, and whether the destination is a corporate or personal account.',
+      'Check the account and host for earlier collection: archives, staging folders, mass file reads.',
+      'Block the destination at the proxy and preserve the upload logs before they roll.',
+      'Escalate to incident response and start the data-breach assessment if the volume is material.'
+    ]
+  },
   'T1105': {
     name: 'Ingress Tool Transfer', tactics: ['command-and-control'], weight: 14,
     summary: 'Downloading tools or payloads onto a compromised host.',
@@ -1146,12 +1216,12 @@ const MATCHERS = [
   { id: 'T1110',     re: /brute ?force|multiple failed [a-z]{0,14}\s?(logon|login)s?|failed (authentication|logon|login) burst|account lockout|failed (vpn|ssh|rdp) (logon|login)s?/i, why: 'Burst of failed authentications' },
   { id: 'T1078.004', re: /cloud (sign-?in|account).*(risk|anomal|unusual)|impossible token|token replay|azure ad risk|risky sign-?in/i, why: 'Cloud identity anomaly' },
   { id: 'T1528',     re: /token theft|oauth consent|illicit consent|application access token/i, why: 'Application token abuse' },
-  { id: 'T1078',     re: /impossible travel|valid account|successful [a-z]{0,14}\s?(logon|login|sign-?in) after|unusual (logon|sign-?in)|new device sign-?in|anomalous logon/i, why: 'Authentication outside the account baseline' },
+  { id: 'T1078',     re: /impossible travel|valid account|successful [a-z]{0,14}\s?(logon|login|sign-?in) after|unusual (logon|sign-?in)|new device sign-?in|anomalous (logon|sign-?in)/i, why: 'Authentication outside the account baseline' },
   { id: 'T1059.001', re: /powershell|encodedcommand|-enc\b|invoke-expression|downloadstring/i, why: 'PowerShell execution' },
   { id: 'T1505.003', re: /web ?shell|webshell|w3wp.*(cmd|whoami)|aspx.*upload|web root.*(write|drop)/i, why: 'Web server shell' },
   { id: 'T1059.003', re: /cmd\.exe|command shell|batch script/i, why: 'Command shell execution' },
   { id: 'T1053.005', re: /scheduled task|schtasks|at\.exe|task scheduler/i, why: 'Scheduled task created' },
-  { id: 'T1071.004', re: /dns tunnel|high entropy (sub)?domain|txt record abuse|dns beacon/i, why: 'DNS-based channel' },
+  { id: 'T1071.004', re: /dns tunnel|high[- ]entropy|entropy domain|txt record abuse|dns beacon/i, why: 'DNS-based channel' },
   { id: 'T1071.001', re: /beacon|c2 |command and control|callback to|web protocol c2/i, why: 'Beaconing to external host' },
   { id: 'T1136.001', re: /local (account|user) created|net user .*\/add|new-localuser|account created/i, why: 'New account created' },
   { id: 'T1091',     re: /usb|removable (media|drive)|mass storage/i, why: 'Removable media connected' },
@@ -1171,6 +1241,7 @@ const MATCHERS = [
   { id: 'T1133',     re: /vpn|remote access gateway|external remote service/i, why: 'Remote access service login' },
   { id: 'T1114.003', re: /inbox rule|forwarding rule|mail forward|auto-forward/i, why: 'Mail forwarding rule' },
   { id: 'T1496',     re: /miner|mining pool|xmrig|cryptojack|resource hijack/i, why: 'Resource hijacking' },
+  { id: 'T1567',     re: /exfiltrat|unsanctioned cloud|upload(ed)? to (a )?(cloud|drive|dropbox|mega)|personal (drive|storage)/i, why: 'Data moved to a cloud service' },
   { id: 'T1105',     re: /certutil|bitsadmin|download(ed)? (payload|tool)|ingress tool/i, why: 'Tool download' }
 ];
 
@@ -2659,23 +2730,23 @@ function renderQueue() {
     const t = techniqueInfo(a.techniqueId);
     const sel = a.id === app.ui.selectedId ? ' selected' : '';
     return `<tr data-id="${a.id}" class="row band-${a.band.toLowerCase()}${sel}">
-      <td class="col-risk">
+      <td class="col-risk" data-label="Risk">
         <div class="risk-cell">
           <span class="risk-num">${a.score}</span>
           <span class="risk-bar"><i style="width:${a.score}%;background:${BAND_COLOR[a.band]}"></i></span>
         </div>
       </td>
-      <td><span class="pill sev-${a.band.toLowerCase()}">${a.band}</span></td>
-      <td class="col-time"><span title="${esc(fmtDateTime(a.ts))}">${fmtClock(a.ts)}</span>
+      <td data-label="Band"><span class="pill sev-${a.band.toLowerCase()}">${a.band}</span></td>
+      <td class="col-time" data-label="Time"><span title="${esc(fmtDateTime(a.ts))}">${fmtClock(a.ts)}</span>
         <em class="${sla.breached && !a.status.startsWith('closed') ? 'over' : ''}">${fmtAge(sla.age)}</em></td>
-      <td class="col-rule"><span class="rule">${esc(a.rule)}</span>
+      <td class="col-rule" data-label="Alert"><span class="rule">${esc(a.rule)}</span>
         <em class="logsrc">${esc(a.logsource || '')}</em></td>
-      <td class="mono">${esc(a.host || '—')}</td>
-      <td class="mono dim">${esc(a.user || '—')}</td>
-      <td class="col-tech">${a.techniqueId
+      <td class="mono" data-label="Host">${esc(a.host || '—')}</td>
+      <td class="mono dim" data-label="User">${esc(a.user || '—')}</td>
+      <td class="col-tech" data-label="Technique">${a.techniqueId
         ? `<span class="tech" title="${esc(t.name)}">${esc(a.techniqueId)}</span><em>${esc((t.tactics[0] && TACTICS[t.tactics[0]] ? TACTICS[t.tactics[0]].short : ''))}</em>`
         : '<span class="dim">unmapped</span>'}</td>
-      <td><span class="status st-${a.status}">${STATUS_LABEL[a.status]}</span></td>
+      <td data-label="Status"><span class="status st-${a.status}">${STATUS_LABEL[a.status]}</span></td>
     </tr>`;
   }).join('');
 }
